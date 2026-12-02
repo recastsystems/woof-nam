@@ -51,6 +51,7 @@ from namgpu import cores as _cores
 
 import argparse
 import os
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -158,6 +159,59 @@ class LicenceHold(ValueError):
     """A held WPS_GEOG dataset was named for a static build."""
 
 
+#: the 30-arc-second terrain: the one dataset every run reads (gravity-wave drag), the 12 km parent included
+TERRAIN = "topo_gmted2010_30s"
+#: the name `gpuwm fetch-geog --datasets` stages a dataset under, where it is not the dataset's first folder
+FETCH_NAMES = {"soilgrids/texture_top": "soilgrids"}
+#: the door that stages every row of DATASETS (namgpu/geog_fetch.py)
+FETCH_CMD = "woof-nam fetch-geog"
+
+
+class GeogMissing(FileNotFoundError):
+    """WPS_GEOG datasets a run reads are not on disk: ``missing`` names every one of them. THE BREAKAGE: a README
+    install staged the terrain only, and `woof-nam nest` stopped in the static build with a traceback naming one
+    of the six land sets it also reads, then the next (recast-woof-nam 0.2.2, a fresh account, 26 Nov 2026)."""
+
+    def __init__(self, message, missing=()):
+        super().__init__(message)
+        self.missing = list(missing)
+
+
+def fetch_names(datasets=None) -> list:
+    """What `gpuwm fetch-geog --datasets` is given for these dataset folders (default: every row of DATASETS)."""
+    out = []
+    for n in ([r["dataset"] for r in DATASETS.values()] if datasets is None else datasets):
+        f = FETCH_NAMES.get(n, n.split("/")[0])
+        if f not in out:
+            out.append(f)
+    return out
+
+
+def needed(soil=None) -> list:
+    """The dataset folders a static build reads with this soil set (default: the selected one)."""
+    s = SOIL_SETS[soil or soil_set()]
+    return [s["soil"] if k == "soil_top" else s["soiltemp"] if k == "soiltemp" else v["dataset"]
+            for k, v in DATASETS.items()]
+
+
+def missing(roots=None, datasets=None) -> list:
+    """The dataset folders (default: ``needed()``) that have no ``index`` under any of ``roots``."""
+    roots = geog_roots() if roots is None else list(roots)
+    return [d for d in (needed() if datasets is None else datasets)
+            if not any((Path(r) / d / "index").is_file() for r in roots)]
+
+
+def missing_message(miss, roots, reader="woof-nam nest") -> str:
+    """One line: which datasets are missing, where they were looked for, and the command that fetches them."""
+    where = ", ".join(str(r) for r in roots) or "no geography folder"
+    root = os.environ.get("NAMGPU_GEOG") or "~/WPS_GEOG"
+    fix = f"`gpuwm fetch-geog --datasets {','.join(fetch_names(miss))} --root {root}`"
+    if set(miss) <= {r["dataset"] for r in DATASETS.values()}:
+        fix = f"`{FETCH_CMD}` (every dataset a nest reads; these alone: {fix})"
+    return (f"{len(miss)} of the WPS_GEOG datasets {reader} reads {'is' if len(miss) == 1 else 'are'} not on disk: "
+            f"{', '.join(miss)} (looked under {where}; NAMGPU_GEOG names another folder). Fetch with {fix}")
+
+
 def resolve_datasets(root, overrides=None, soil: str = "permissive") -> dict:
     """Role -> licence-table row (with the resolved path) for this build. THE BREAKAGE A HELD NAME WOULD
     CAUSE: a static (and every forecast from it) built on FAO-UNESCO DSMW soil, which may not be reproduced
@@ -181,6 +235,7 @@ def resolve_datasets(root, overrides=None, soil: str = "permissive") -> dict:
         if name != rows[role]["dataset"]:
             raise ValueError(f"{UNIT}: {role}={name} has no licence row here; the {role} dataset is "
                              f"{rows[role]['dataset']} ({rows[role]['source_and_licence']})")
+    miss = []
     for role, row in rows.items():
         if row["dataset"] in HELD and not row.get("opt_in"):
             raise LicenceHold(f"{UNIT}: {row['dataset']} is held out of the static build: {HELD[row['dataset']]}")
@@ -188,9 +243,8 @@ def resolve_datasets(root, overrides=None, soil: str = "permissive") -> dict:
         # into the full WPS_GEOG still finds the rest)
         path = next((r / row["dataset"] for r in roots if (r / row["dataset"] / "index").is_file()), None)
         if path is None:
-            fix = row.get("missing_remedy", "gpuwm fetch-geog")
-            raise FileNotFoundError(f"{UNIT}: {row['dataset']}/index missing under {[str(r) for r in roots]} "
-                                    f"({role}: {row['source_and_licence']}); fetch it with {fix}")
+            miss.append(row["dataset"])
+            continue
         row["role"] = role
         row["path"] = str(path)
         prov = path / "PROVENANCE.json"
@@ -199,6 +253,8 @@ def resolve_datasets(root, overrides=None, soil: str = "permissive") -> dict:
             row["dataset_provenance"] = {k: pj[k] for k in ("producer", "produced_at", "licence", "attribution")
                                          if k in pj}
         rows[role] = row
+    if miss:
+        raise GeogMissing(f"{UNIT}: " + missing_message(miss, roots), miss)
     return rows
 
 
@@ -230,7 +286,8 @@ def soil_set(name=None) -> str:
 def geog_roots(arg=None) -> list:
     """Folders searched for each WPS_GEOG dataset, in order: --geog, NAMGPU_GEOG, the tree a link in NAMGPU_GEOG
     points into (a partial root, such as a geography folder that links topo_gmted2010_30s from the full WPS_GEOG),
-    WPS_GEOG, ~/WPS_GEOG."""
+    WPS_GEOG, ~/WPS_GEOG, and last the folder a plain `gpuwm fetch-geog` stages into (GPUWM_WPS_GEOG, else gpuwm's
+    case-data folder): someone who staged gpuwm's geography has what a nest reads and is not asked for a copy."""
     out = []
     for r in ([arg] if arg else []) + [os.environ.get("NAMGPU_GEOG")]:
         if r and Path(r).is_dir():
@@ -241,6 +298,13 @@ def geog_roots(arg=None) -> list:
     for r in (os.environ.get("WPS_GEOG"), str(Path.home() / "WPS_GEOG")):
         if r and Path(r).is_dir():
             out.append(Path(r))
+    try:
+        from gpuwm.geog_assets import default_geog_root  # noqa: PLC0415
+        g = Path(default_geog_root())
+        if g.is_dir():
+            out.append(g)
+    except Exception:  # noqa: BLE001  (a gpuwm without that function: the roots above are the whole list)
+        pass
     seen, roots = set(), []
     for r in out:
         if str(r) not in seen:
@@ -253,15 +317,14 @@ def dataset(roots, rel: str) -> Path:
     for r in roots:
         if (r / rel / "index").is_file():
             return r / rel
-    raise FileNotFoundError(f"{UNIT}: WPS_GEOG dataset {rel} not found under {[str(r) for r in roots]} "
-                            "(NAMGPU_GEOG, WPS_GEOG or ~/WPS_GEOG)")
+    raise GeogMissing(f"{UNIT}: " + missing_message([rel], roots, reader="this run"), [rel])
 
 
 def geog_root(arg=None) -> Path:
     for r in geog_roots(arg):
         if (r / "topo_gmted2010_30s").is_dir():
             return r
-    raise FileNotFoundError(f"{UNIT}: no WPS_GEOG tree (NAMGPU_GEOG or ~/WPS_GEOG)")
+    raise GeogMissing(f"{UNIT}: " + missing_message([TERRAIN], geog_roots(arg), reader="every run"), [TERRAIN])
 
 
 def _index(path: Path) -> dict:
@@ -680,7 +743,11 @@ def main(argv=None):
     over = dict(x.split("=", 1) for x in a.dataset)
     cfg = config.load(a.config)
     valid = datetime.fromisoformat(a.date)
-    res, rec = build(cfg, valid, a.geog, datasets=over, soil=a.soil)
+    try:
+        res, rec = build(cfg, valid, a.geog, datasets=over, soil=a.soil)
+    except GeogMissing as e:
+        print(f"woof-nam: refused: {e}", file=sys.stderr, flush=True)
+        return 2
     out = write(res, rec, a.out if a.out.is_absolute() else __import__("namgpu.paths", fromlist=["x"]).work_root() / a.out, cfg)
     print(f"{UNIT}: wrote {out} ({rec['grid'][0]}x{rec['grid'][1]}, land {rec['land_frac']}, {rec['total_s']} s)")
     return 0

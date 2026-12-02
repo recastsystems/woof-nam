@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "recast-woof-nam"
-version = "0.2.2"
+version = "0.3.0"
 description = "GPU port of the NOAA/NCEP NAM (NMMB dynamics + NAM physics) 12 km CONUS parent"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE"]
+license-files = ["LICENSE", "NOTICE", "LICENSE-UGWP-Apache-2.0.txt"]   # NOTICE names the UGWP licence file
 requires-python = ">=3.12"
 authors = [{ name = "Recast Systems" }]
 dependencies = [
@@ -17,7 +17,9 @@ dependencies = [
     "scipy",
     "netCDF4",
     "Pillow",
-    "gpuwm>=2.9.13",   # the ArWen schemes the physics options run (RUC, MYNN, RRTMGP, RRTMG, GF, New Tiedtke, YSU, Noah-MP)
+    "gpuwm>=3.0.7,<3.1",   # the ArWen schemes the physics options run (RUC, MYNN, RRTMGP, RRTMG, GF, New Tiedtke, YSU, Noah-MP);
+    # 3.0.7 for gpuwm.ad (the adjoint's tape, checkpoint schedule and checks); <3.1 because namgpu.ad replays
+    # gpuwm.core.rrtmgp's internal radiation functions and checks the replay word for word
     # NCCL for --cards N (the halo exchange): CuPy loads libnccl.so.2 from this wheel. Without it every several-card
     # run stopped at its first rank (cupy.cuda.nccl has no get_unique_id), on a WOOF box image too (suite proof box)
     "nvidia-nccl-cu13",
@@ -28,6 +30,10 @@ classifiers = [
     "Environment :: GPU :: NVIDIA CUDA",
     "Topic :: Scientific/Engineering :: Atmospheric Science",
 ]
+
+[project.urls]
+Homepage = "https://github.com/recastsystems/woof-nam"
+Repository = "https://github.com/recastsystems/woof-nam"
 
 [project.optional-dependencies]
 # TEMPO in the NMMB microphysics slot (NAMGPU_MP=tempo) runs gpuwm-hex's column kernel and tables
@@ -42,7 +48,7 @@ include = ["namgpu*"]
 # Everything a run reads ships in the wheel: kernels, tables and NOAA fix files (data/), the NAM parm
 # files (parm/), the unit list (UNITS.json) and the reused ArWen files (third_party/).
 [tool.setuptools.package-data]
-namgpu = ["kernels/*.cu", "kernels/*.cuh", "data/**/*", "data/*", "parm/*", "parm/ensembles/*", "products/*.tsv", "io/winter_bridge.rs", "UNITS.json", "third_party/**/*"]
+namgpu = ["kernels/*.cu", "kernels/*.cuh", "data/**/*", "data/*", "parm/*", "parm/ensembles/*", "products/*.tsv", "io/winter_bridge.rs", "UNITS.json", "third_party/**/*", "ad/cuda/*.cuh", "ad/kernels/*/*.cu", "ad/kernels/*/*.cuh", "ad/kernels/*/*.json", "ad/*.json", "ad/tangent/*.cu", "ad/tangent/*.json"]
 
 [tool.setuptools.exclude-package-data]
 "*" = ["__pycache__/*", "*.pyc"]

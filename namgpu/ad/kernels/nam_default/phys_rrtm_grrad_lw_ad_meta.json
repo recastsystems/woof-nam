@@ -1,0 +1,327 @@
+{
+  "source": "phys_rrtm_grrad_lw.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "grrad_lw_pre",
+      "tl_name": "grrad_lw_pre_tl",
+      "ad_name": "grrad_lw_pre_ad",
+      "args": [
+        {
+          "name": "clouds",
+          "type": "float",
+          "role": "inout",
+          "array_id": 0,
+          "track_slot": 0
+        },
+        {
+          "name": "dummys",
+          "type": "float",
+          "role": "inout",
+          "array_id": 1,
+          "track_slot": 1
+        },
+        {
+          "name": "lmk",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "np3d",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "cpathfac",
+          "type": "float",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 2
+    },
+    {
+      "name": "grrad_lw_post_heat",
+      "tl_name": "grrad_lw_post_heat_tl",
+      "ad_name": "grrad_lw_post_heat_ad",
+      "args": [
+        {
+          "name": "htlwc",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "htlwb",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "sfcemis",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "tsfa",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "semis",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "tsflw",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "htrlw",
+          "type": "float",
+          "role": "out",
+          "track_slot": 2
+        },
+        {
+          "name": "htrlwb",
+          "type": "float",
+          "role": "out",
+          "track_slot": 3
+        },
+        {
+          "name": "clouds",
+          "type": "float",
+          "role": "out",
+          "track_slot": 4
+        },
+        {
+          "name": "dummys",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "lm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lmk",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "kd",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "np3d",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lslwr",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "has_htlwb",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 5
+    },
+    {
+      "name": "grrad_lw_post_flux",
+      "tl_name": "grrad_lw_post_flux_tl",
+      "ad_name": "grrad_lw_post_flux_ad",
+      "args": [
+        {
+          "name": "topflw_upfxc",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "topflw_upfx0",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "sfcflw_dnfxc",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "sfcflw_upfxc",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "sfcflw_dnfx0",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "sfcflw_upfx0",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "cldsa",
+          "type": "float",
+          "role": "in",
+          "array_id": 6
+        },
+        {
+          "name": "mtopa",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "mbota",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "plvl",
+          "type": "float",
+          "role": "in",
+          "array_id": 7
+        },
+        {
+          "name": "T",
+          "type": "float",
+          "role": "in",
+          "array_id": 8
+        },
+        {
+          "name": "clouds",
+          "type": "float",
+          "role": "in",
+          "array_id": 9
+        },
+        {
+          "name": "cldcov",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "fluxr",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "coszen_loc",
+          "type": "float",
+          "role": "in",
+          "array_id": 10
+        },
+        {
+          "name": "coszen",
+          "type": "float",
+          "role": "out",
+          "track_slot": 2
+        },
+        {
+          "name": "lm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lmk",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "kd",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "kt",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "kb",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "dtlw",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "raddt",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lssav",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lslwr",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lsswr",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 3
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_grrad_lw.cu",
+  "orig_source_sha256": "c5d5c479f2b99bff38dadbb02e7f6f1ec3159bc6682bae2e7a2519475c36e9d2",
+  "included_sha256": {},
+  "cast_notes": []
+}

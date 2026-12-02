@@ -1,6 +1,6 @@
 """woof-nam products: the hourly NAM product files, in the shape NOAA published them.
 
-The 12 km CONUS parent writes the awphys files on grid 218 (below); a nest writes NOAA's nest files,
+The 12 km parent (North America) writes the awphys files on grid 218 (below); a nest writes NOAA's nest files,
 <prefix>.tHHz.<nest>.hiresfFF.tm00.grib2, on that nest's NOAA output grid (conusnest, alaskanest, hawaiinest,
 priconest, firewxnest; any other nest on a Lambert box around it): `--set`, or found from the run
 (namgpu/products/sets.py lists the sets; each is a record table and a grid, no code path of its own).
@@ -1936,7 +1936,7 @@ def main(argv=None) -> int:
     ap.add_argument("--bits", type=int, default=DEFAULT_BITS,
                     help=f"bits per packed value, complex packing (default {DEFAULT_BITS}; a table row may set its own)")
     ap.add_argument("--set", default="auto", choices=("auto",) + tuple(PSETS.SETS),
-                    help="the NOAA product file: auto (default: awphys for the 12 km CONUS parent; for a nest the NCEP "
+                    help="the NOAA product file: auto (default: awphys for the 12 km parent (North America); for a nest the NCEP "
                          "nest its run names, else hiresf on a Lambert box around it), or a set by name")
     ap.add_argument("--table", type=Path, default=None, help="the record table (default: the set's, namgpu/products/)")
     ap.add_argument("--follow", action="store_true",

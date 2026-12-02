@@ -227,7 +227,7 @@ def write_step_file(out: Path, cfg) -> Path:
 def main(argv=None):
     from namgpu.cli import HelpFormatter
     ap = argparse.ArgumentParser(
-        description="Run one WOOF-NAM forecast on the NAM 12 km CONUS grid (954 x 835 x 60, all physics) on "
+        description="Run one WOOF-NAM forecast on the NAM 12 km parent grid over North America (954 x 835 x 60, all physics) on "
                     "one NVIDIA card, or on several cards of one machine with --cards N. Writes hourly history "
                     "(wrfout_d01_<valid time>), maps in <out>/maps/ and <out>/forecast-receipt.json. Memory: one "
                     "card with 24 GB or more. On a card under 64 GB, or one that cannot hold the grid's full working set "
@@ -254,7 +254,10 @@ def main(argv=None):
                          "RAP analysis (rap, from 2021-02-22: 13 km, radar-cycled, with its own clouds; GFS boundaries "
                          "and the GFS analysis outside RAP's grid and above 50 hPa) or NOAA's HRRR analysis (hrrr: 3 km CONUS, "
                          "radar-cycled, the same way: GFS outside CONUS and above 50 hPa, GFS boundaries) or NOAA's RRFS v1 "
-                         "analysis (rrfs, from 2026-08-12: 3 km, the same way as hrrr) or a GEFS v12 member (gefs, with --member)")
+                         "analysis (rrfs, from 2026-08-12: 3 km, the same way as hrrr) or a GEFS v12 member (gefs, with --member) "
+                         "or an AI forecast as boundaries: aifs (ECMWF AIFS Single from the IFS open-data analysis, "
+                         "from 2025-03-14 12Z, CC BY 4.0) or aigfs (NOAA AIGFS from the GFS analysis, from "
+                         "2025-12-01 00Z), every 6 h. woof-nam sources lists every row")
     ap.add_argument("--soil-from", default=None, choices=("source", "gfs", "gfs-moisture"),
                     help="where the start's soil temperature and moisture come from: the start source's own (default) "
                          "or the same cycle's GFS analysis (rap and hrrr: their RUC soil moisture is read at Noah's depths "

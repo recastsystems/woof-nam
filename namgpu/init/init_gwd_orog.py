@@ -200,6 +200,18 @@ def default_dem(ctx):
                        f"topo_gmted2010_30s tiles under NAMGPU_GEOG (looked in {[str(r) for r in roots]})")
 
 
+def origin_tolerance(cfg) -> float:
+    """How far (rad) the origin recomputed from the SW H point may sit from the configured one.
+
+    A wrong SW corner is off by at least a whole grid cell, which maps every source cell to the wrong model
+    cell: that is what the origin check refuses. The SW point itself comes from init-grid-geo's float32
+    rotation, whose acos of a value near 1 loses about 6e-8 / sin(angle) rad on a small grid (a 96 km 3 km
+    nest at 32.25N 93.25W came back 1.19e-5 rad off, and the fixed 1e-5 rad bound refused it). So the
+    bound is a tenth of the smaller grid step, and never under the 1e-5 rad it was."""
+    step = min(abs(float(cfg.dlmd)), abs(float(cfg.dphd))) * DTR
+    return max(1e-5, 0.1 * step)
+
+
 def run(ctx):
     import cupy as cp
 
@@ -255,7 +267,8 @@ def run(ctx):
             raise RuntimeError(f"{UNIT}: ll2xy sbd asin argument {float(o[2]):.6f} is outside [-1, 1]; "
                                "sbd is NaN and every source cell would be skipped. Refused.")
         wbd_cfg, sbd_cfg = float(cfg.wbd) * DTR, float(cfg.sbd) * DTR    # cfg origin is in degrees
-        if abs(float(o[0]) - wbd_cfg) > 1e-5 or abs(float(o[1]) - sbd_cfg) > 1e-5:
+        tol = origin_tolerance(cfg)
+        if abs(float(o[0]) - wbd_cfg) > tol or abs(float(o[1]) - sbd_cfg) > tol:
             raise RuntimeError(f"{UNIT}: origin wbd/sbd from the SW H point ({float(o[0]):.7f}, "
                                f"{float(o[1]):.7f}) rad disagree with the configured origin "
                                f"({wbd_cfg:.7f}, {sbd_cfg:.7f}) rad. Refused: the source cells "

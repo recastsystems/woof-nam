@@ -12,6 +12,11 @@ Gates : the Fortran returns at once when hydro is on or ntsd < 2, so the wrapper
 Flags : single process, regional (global = false): all four BDY flags are true, so the boundary
         override [H] applies on every strip. Global runs pass global_flag = 1 and skip [H].
 Launch: one kernel on ctx.stream, no host sync, no per-step allocation after the first call.
+Fast  : EXPERIMENTAL, off by default. NAMGPU_FAST_KERNELS=1 launches vsound_col60
+        (namgpu/kernels/dyn_vsound_col60.cu) when LM = 60: the same solve, eliminating each row as soon as
+        its two layers are known, so the per-thread frame keeps five level arrays in place of eleven. It
+        writes the same bits as vsound_col (tests/test_vsound_col60.py). A recorded or tangent
+        launch (namgpu.ad, kernels.LAUNCH_HOOK set) always takes vsound_col, whose adjoint exists.
 """
 from __future__ import annotations
 
@@ -24,6 +29,14 @@ from namgpu import kernels
 UNIT = "dyn_vsound"
 KERNEL = "vsound_col"
 VS_LMAX = 64   # must match VS_LMAX in kernels/dyn_vsound.cu
+FAST_UNIT = "dyn_vsound_col60"
+FAST_KERNEL = "vsound_col60"
+FAST_LM = 60   # the only LM vsound_col60 solves (it returns at once for any other)
+
+
+def use_fast_kernel(lm: int) -> bool:
+    """True when this launch takes vsound_col60: NAMGPU_FAST_KERNELS=1, LM = 60, and no recorded launch."""
+    return lm == FAST_LM and kernels.LAUNCH_HOOK is None and kernels.fast_kernels()
 
 
 def _device_vector(ctx, key: str, host):
@@ -55,7 +68,11 @@ def run(ctx):
     pdsg1 = _device_vector(ctx, "pdsg1", g.pdsg1)
     global_flag = 1 if cfg.global_ else 0
 
-    kern = kernels.get(UNIT, KERNEL)
+    # Recorded launches replay the original adjoint and tangent for vsound_col.
+    if use_fast_kernel(lm):
+        kern = kernels.get(FAST_UNIT, FAST_KERNEL)
+    else:
+        kern = kernels.get(UNIT, KERNEL)
     grid = kernels.grid_cols(im, jm)
     block = kernels.BLOCK_COL
     args = (

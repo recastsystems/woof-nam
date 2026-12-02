@@ -29,7 +29,8 @@ def main(argv=None):
         formatter_class=HelpFormatter)
     ap.add_argument("--case", required=True,
                     help="the case folder woof-nam fetch wrote, or its bare name under <work root>/cases/")
-    ap.add_argument("--source", default="native", help="native | gfs | hrrr | rrfs (init source row)")
+    ap.add_argument("--source", default="native", help="the start source, a row of woof-nam sources as for woof-nam run --source "
+                         "(native, gfs, ifs, era5, rap, hrrr, rrfs, ...; default native)")
     ap.add_argument("--out", type=Path, required=True, help="output folder")
     ap.add_argument("--domain", default=None, help="the grid, a row of parm/domains.json (default conus12)")
     ap.add_argument("--only", nargs="*", default=None, help="run only these init units (default: the whole chain)")

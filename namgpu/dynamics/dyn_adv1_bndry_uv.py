@@ -16,6 +16,7 @@ import contextlib
 import numpy as np
 
 from namgpu import kernels, slab
+from namgpu.dynamics.boundary_launch import launch_shape
 
 UNIT = "dyn_adv1_bndry_uv"
 KERNEL = "dyn_adv1_bndry_uv"
@@ -57,7 +58,7 @@ def run(ctx):
     rdyv = np.float32(np.float32(1.0) / np.float32(g.dyv))
 
     kern = kernels.get(UNIT, KERNEL)
-    grid = kernels.grid_2d(im, jm, lm)
+    grid, block = launch_shape(ctx, lnsad)
     args = (
         np.int32(im), np.int32(jm), np.int32(lm),
         np.int32(lnsad),
@@ -69,4 +70,4 @@ def run(ctx):
     )
     scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
     with scope:
-        kern(grid, kernels.BLOCK_2D, args)
+        kern(grid, block, args)

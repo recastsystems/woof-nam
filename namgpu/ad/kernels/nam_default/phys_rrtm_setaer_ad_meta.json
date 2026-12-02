@@ -1,0 +1,214 @@
+{
+  "source": "phys_rrtm_setaer.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_rrtm_setaer_zero",
+      "tl_name": "phys_rrtm_setaer_zero_tl",
+      "ad_name": "phys_rrtm_setaer_zero_ad",
+      "args": [
+        {
+          "name": "aerosw",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "aerolw",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "n_sw",
+          "type": "size_t",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "n_lw",
+          "type": "size_t",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 2
+    },
+    {
+      "name": "phys_rrtm_setaer_prep",
+      "tl_name": "phys_rrtm_setaer_prep_tl",
+      "ad_name": "phys_rrtm_setaer_prep_ad",
+      "args": [
+        {
+          "name": "prsi",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "prsl",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "tlay",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "qlay",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "xlon",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "xlat",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "alon",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "alat",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "dz",
+          "type": "float",
+          "role": "inout",
+          "array_id": 6,
+          "track_slot": 2
+        },
+        {
+          "name": "hz",
+          "type": "float",
+          "role": "inout",
+          "array_id": 7,
+          "track_slot": 3
+        },
+        {
+          "name": "imax",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nlay",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nlp1",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ivflip",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "do_dz",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 4
+    },
+    {
+      "name": "phys_rrtm_setaer_volc",
+      "tl_name": "phys_rrtm_setaer_volc_tl",
+      "ad_name": "phys_rrtm_setaer_volc_ad",
+      "args": [
+        {
+          "name": "aerosw",
+          "type": "float",
+          "role": "inout",
+          "array_id": 0,
+          "track_slot": 0
+        },
+        {
+          "name": "aerolw",
+          "type": "float",
+          "role": "inout",
+          "array_id": 1,
+          "track_slot": 1
+        },
+        {
+          "name": "prsi",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "alat",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "ivolae",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "imax",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nlay",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ivflip",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "year1",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "month",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "do_sw",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "do_lw",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nlwbnd1",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 2
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_setaer.cu",
+  "orig_source_sha256": "ee2e69dc0724563e4f808acd7e7cf9ccd7d9c4136fe1e6b88d0f8e67f40a9525",
+  "included_sha256": {},
+  "cast_notes": []
+}

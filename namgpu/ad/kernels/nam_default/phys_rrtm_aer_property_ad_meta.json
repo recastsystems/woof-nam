@@ -1,0 +1,217 @@
+{
+  "source": "phys_rrtm_aer_property.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_rrtm_aer_property_column",
+      "tl_name": "phys_rrtm_aer_property_column_tl",
+      "ad_name": "phys_rrtm_aer_property_column_ad",
+      "args": [
+        {
+          "name": "prsi",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "dz",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "hz",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "rhlay",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "alon",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "alat",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "slmsk",
+          "type": "float",
+          "role": "in",
+          "array_id": 6
+        },
+        {
+          "name": "haer",
+          "type": "float",
+          "role": "in",
+          "array_id": 7
+        },
+        {
+          "name": "prsref",
+          "type": "float",
+          "role": "in",
+          "array_id": 8
+        },
+        {
+          "name": "sigref",
+          "type": "float",
+          "role": "in",
+          "array_id": 9
+        },
+        {
+          "name": "rhlev",
+          "type": "float",
+          "role": "in",
+          "array_id": 10
+        },
+        {
+          "name": "extrhi",
+          "type": "float",
+          "role": "in",
+          "array_id": 11
+        },
+        {
+          "name": "scarhi",
+          "type": "float",
+          "role": "in",
+          "array_id": 12
+        },
+        {
+          "name": "ssarhi",
+          "type": "float",
+          "role": "in",
+          "array_id": 13
+        },
+        {
+          "name": "asyrhi",
+          "type": "float",
+          "role": "in",
+          "array_id": 14
+        },
+        {
+          "name": "extrhd",
+          "type": "float",
+          "role": "in",
+          "array_id": 15
+        },
+        {
+          "name": "scarhd",
+          "type": "float",
+          "role": "in",
+          "array_id": 16
+        },
+        {
+          "name": "ssarhd",
+          "type": "float",
+          "role": "in",
+          "array_id": 17
+        },
+        {
+          "name": "asyrhd",
+          "type": "float",
+          "role": "in",
+          "array_id": 18
+        },
+        {
+          "name": "extstra",
+          "type": "float",
+          "role": "in",
+          "array_id": 19
+        },
+        {
+          "name": "cmixg",
+          "type": "float",
+          "role": "in",
+          "array_id": 20
+        },
+        {
+          "name": "denng",
+          "type": "float",
+          "role": "in",
+          "array_id": 21
+        },
+        {
+          "name": "idxcg",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "kprfg",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "aerosw",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "aerolw",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "NLAY",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "laersw",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "laerlw",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ivflip",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nswbnd",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nlwbnd",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nswlwbd",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 2
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_aer_property.cu",
+  "orig_source_sha256": "000f6edb483129477e0b26bb90445f8d1f21313ff2a0a6d8a246c8d4963f4bd4",
+  "included_sha256": {},
+  "cast_notes": []
+}

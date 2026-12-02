@@ -1,20 +1,20 @@
-"""drv-gpu-lease: take and release a shared-card pool lease around a run (optional).
+"""drv-gpu-lease: take and release a shared-card lease around a run (optional).
 
-Internal plumbing for our own shared cards, off by default: the lease is taken only with
-WOOF_NAM_BOX=1 (env-box.sh sets it). Without it gpu_lease() is a no-op on every machine.
+Plumbing for shared cards, off by default: the lease is taken only with WOOF_NAM_BOX=1 and a lease runner
+named by NAMGPU_LEASE_RUNNER. Without either, gpu_lease() is a no-op on every machine.
 
 No Fortran counterpart (UNITS.json mode "new"). Kernel: namgpu/kernels/drv_gpu_lease.cu
 (lease_probe, one thread, one launch).
 
-The lease is pool-v3's card lease, ~/gpuwm-work/pool-v3/run.sh (README.txt). A run asks for
-a per-card VRAM budget and an estimate; run.sh admits it when the shared 5090 has room. The
-lease is held by a small holder process that run.sh launches and that prints
+The runner is a site's card-lease command, called as
+``RUNNER --cards N --vram-mib M --est S LANE -- COMMAND``: it starts COMMAND once a card has room. The
+lease is held by a small holder process that the runner launches and that prints
 "LEASED <CUDA_VISIBLE_DEVICES>" once admitted, then blocks reading its stdin. Closing stdin
 releases the lease, so:
   - the lease covers exactly the `with gpu_lease(...)` block;
   - if the driving process dies (power cut, crash), the pipe closes and the lease is released.
-The start and release lines are appended to the OWNER record (README convention), under the
-OWNER.lock flock.
+With NAMGPU_LEASE_LOG set, the start and release lines are appended to that file, under a flock on the
+file named LOG.lock beside it.
 
 In:      ctx.stream (launch only), ctx.tables (scratch flag, allocated once).
 Out:     none on the step path. run(ctx) launches lease_probe and returns with no host sync.
@@ -35,13 +35,10 @@ import numpy as np
 
 UNIT = "drv_gpu_lease"
 KERNEL = "lease_probe"
-# the pool-v3 / gpu-mutex tree of the node (NAMGPU_GPUWM_WORK, or the older NAMGPU_POOL_HOME; default ~/gpuwm-work);
-# no user home is written into the package
-GPUWM_WORK = Path(os.environ.get("NAMGPU_GPUWM_WORK") or os.environ.get("NAMGPU_POOL_HOME") or Path.home() / "gpuwm-work")
-_POOL_HOME = GPUWM_WORK
-POOL_RUN = GPUWM_WORK / "pool-v3" / "run.sh"
-OWNER = GPUWM_WORK / "gpu-mutex" / "OWNER"
-OWNER_LOCK = GPUWM_WORK / "gpu-mutex" / "OWNER.lock"
+# the site's lease runner and its log (both from the environment; nothing site-specific is in the package)
+POOL_RUN = Path(os.environ["NAMGPU_LEASE_RUNNER"]) if os.environ.get("NAMGPU_LEASE_RUNNER") else None
+OWNER = Path(os.environ["NAMGPU_LEASE_LOG"]) if os.environ.get("NAMGPU_LEASE_LOG") else None
+OWNER_LOCK = OWNER.with_name(OWNER.name + ".lock") if OWNER is not None else None
 DEFAULT_LANE = "nam-gpu-drv-gpu-lease"
 DEFAULT_VRAM_MIB = 12000
 DEFAULT_EST_S = 900
@@ -55,7 +52,7 @@ _HOLD = (
 
 
 def pool_argv(lane: str, command, vram_mib: int, est_s: int, cards: int = 1) -> list[str]:
-    """argv for a shell-level leased run: run.sh --cards N --vram-mib M --est S LANE -- COMMAND."""
+    """argv for a shell-level leased run: RUNNER --cards N --vram-mib M --est S LANE -- COMMAND."""
     return [str(POOL_RUN), "--cards", str(cards), "--vram-mib", str(int(vram_mib)),
             "--est", str(int(est_s)), lane, "--", *command]
 
@@ -65,7 +62,9 @@ def _utc() -> str:
 
 
 def _owner_append(line: str) -> None:
-    """Append one line to the OWNER record under its flock."""
+    """Append one line to the lease log (NAMGPU_LEASE_LOG) under its flock; nothing without one."""
+    if OWNER is None:
+        return
     with open(OWNER_LOCK, "w") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         try:
@@ -80,12 +79,12 @@ def gpu_lease(lane: str = DEFAULT_LANE, vram_mib: int = DEFAULT_VRAM_MIB,
               est_s: int = DEFAULT_EST_S, cards: int = 1, what: str = "nam-gpu run"):
     """Hold a pool lease for the with-block. Yields the CUDA_VISIBLE_DEVICES string granted.
 
-    Blocks until run.sh admits the lease (it queues behind tenants and other leases). Raises
+    Blocks until the runner admits the lease (it may queue behind other leases). Raises
     RuntimeError if the holder ends before it is granted.
     """
     from namgpu.paths import box_mode
-    if not box_mode() or os.environ.get("NAMGPU_NO_LEASE") or not POOL_RUN.is_file():
-        # Box plumbing off (the default), dedicated card, or no shared-card pool on this machine: the
+    if not box_mode() or os.environ.get("NAMGPU_NO_LEASE") or POOL_RUN is None or not POOL_RUN.is_file():
+        # Box plumbing off (the default), dedicated card, or no lease runner on this machine: the
         # lease is a no-op and the run uses CUDA_VISIBLE_DEVICES as set.
         yield os.environ.get("CUDA_VISIBLE_DEVICES", "")
         return

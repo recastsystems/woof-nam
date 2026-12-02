@@ -39,6 +39,8 @@ reverses the NMMB top-first state arrays before this unit and flips the fluxes b
 from __future__ import annotations
 
 import contextlib
+from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 
@@ -105,8 +107,27 @@ def alloc_outputs(nlay: int, jm: int, im: int) -> dict:
     }
 
 
-def spcvrtc(inp: dict, out: dict, gpoint, band, exp_tbl, sfluxzen, stream=None) -> dict:
-    """All 112 g-points of spcvrtc, one launch each, in Fortran order (jg = 1..112)."""
+@lru_cache(maxsize=None)
+def _band_module():
+    """Compile the existing g-point routine as a callable for a whole band."""
+    import cupy as cp
+
+    source = (kernels.HERE / f"{UNIT}.cu").read_text()
+    entry = 'extern "C" __global__ void phys_rrtm_sw_spcvrtc('
+    if source.count(entry) != 1:
+        raise RuntimeError("Cannot identify the single-g-point shortwave entry")
+    source = source.replace(entry, "__device__ __noinline__ void swc_one_gpoint(")
+    header = Path(__file__).resolve().parents[2] / "kernels" / "rrtm_sw_spcvrtc_band.cuh"
+    return cp.RawModule(code=source + "\n" + header.read_text(), options=kernels.OPTIONS)
+
+
+def spcvrtc(inp: dict, out: dict, gpoint, band, exp_tbl, sfluxzen, stream=None, packed_depths=None) -> dict:
+    """All 112 g-points of spcvrtc in Fortran order (jg = 1..112): one launch each by default.
+
+    With ``packed_depths=(taug, taur)`` (contiguous float32 [112, nlay, jm, im]) it launches once per spectral band
+    (14 launches); each column loops over its band's g-points in the same order through the same single-g-point
+    routine. sw_seam passes it only under NAMGPU_FAST_KERNELS=1 (experimental, off by default).
+    """
     import cupy as cp  # noqa: F401  (device arrays arrive as cupy arrays)
 
     cosz = inp["cosz"]
@@ -119,20 +140,35 @@ def spcvrtc(inp: dict, out: dict, gpoint, band, exp_tbl, sfluxzen, stream=None) 
     if tuple(sfluxzen.shape) != (NGPTSW, jm, im):
         raise ValueError("phys-rrtm-sw-spcvrtc: sfluxzen must be float32 [NGPTSW, JM, IM]")
 
-    k = kernels.get(UNIT, KERNEL)
+    if packed_depths is None:
+        k = kernels.get(UNIT, KERNEL)
+        groups = ((jg, 1) for jg in range(1, NGPTSW + 1))
+    else:
+        tg, tr = packed_depths
+        if any(a.shape != (NGPTSW, nlay, jm, im) or a.dtype != cp.float32
+               or not a.flags.c_contiguous for a in (tg, tr)):
+            raise ValueError("Packed shortwave depths must be contiguous float32 [g, level, row, column]")
+        k = _band_module().get_function("rrtm_sw_spcvrtc_band")
+        groups = ((1 + sum(_NG[b] for b in range(16, jb)), _NG[jb]) for jb in range(16, 30))
     grid = kernels.grid_cols(im, jm)
     scope = stream if stream is not None else contextlib.nullcontext()
     cur_ib = None
     bdata = None
     with scope:
-        for jg in range(1, NGPTSW + 1):
+        for jg, points in groups:
             jb = int(_NGB[jg - 1])
             ib = jb + 1 - NBLOW          # radsw_main.f:2144 ib = jb + 1 - nblow
             ibd = _IDXSFC[jb]            # radsw_main.f:2145 ibd = idxsfc(jb)
             if ib != cur_ib:
                 bdata = band(ib)
                 cur_ib = ib
-            taug, taur = gpoint(jg)
+            if packed_depths is None:
+                taug, taur = gpoint(jg)
+                extra = ()
+            else:
+                # Keep the complete group alive through the launch.
+                taug, taur = tg[jg - 1:jg - 1 + points], tr[jg - 1:jg - 1 + points]
+                extra = (np.int32(points),)
             k(grid, kernels.BLOCK_COL, (
                 inp["ssolar"], inp["cosz"], inp["sntz"], inp["albbm"], inp["albdf"], inp["cldfrc"],
                 inp["cf1"], inp["cf0"], taug, taur,
@@ -145,9 +181,9 @@ def spcvrtc(inp: dict, out: dict, gpoint, band, exp_tbl, sfluxzen, stream=None) 
                 out["sfbmc"], out["sfdfc"], out["sfbm0"], out["sfdf0"],
                 out["suvbfc"], out["suvbf0"],
                 sfluxzen, np.int32(jg), np.int32(ib), np.int32(ibd),
-                np.int32(jg == 1), np.int32(jg == NGPTSW),
+                np.int32(jg == 1), np.int32(jg + points - 1 == NGPTSW),
                 np.int32(nlay), np.int32(nlay + 1), np.int32(jm), np.int32(im),
-                np.int32(ISWMODE)))
+                np.int32(ISWMODE), *extra))
     return out
 
 

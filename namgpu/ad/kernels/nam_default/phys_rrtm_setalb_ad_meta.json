@@ -1,0 +1,135 @@
+{
+  "source": "phys_rrtm_setalb.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_rrtm_setalb",
+      "tl_name": "phys_rrtm_setalb_tl",
+      "ad_name": "phys_rrtm_setalb_ad",
+      "args": [
+        {
+          "name": "slmsk",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "snowf",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "sncovr",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "snoalb",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "zorlf",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "coszf",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "tsknf",
+          "type": "float",
+          "role": "in",
+          "array_id": 6
+        },
+        {
+          "name": "hprif",
+          "type": "float",
+          "role": "in",
+          "array_id": 7
+        },
+        {
+          "name": "alvsf",
+          "type": "float",
+          "role": "in",
+          "array_id": 8
+        },
+        {
+          "name": "alnsf",
+          "type": "float",
+          "role": "in",
+          "array_id": 9
+        },
+        {
+          "name": "alvwf",
+          "type": "float",
+          "role": "in",
+          "array_id": 10
+        },
+        {
+          "name": "alnwf",
+          "type": "float",
+          "role": "in",
+          "array_id": 11
+        },
+        {
+          "name": "facsf",
+          "type": "float",
+          "role": "in",
+          "array_id": 12
+        },
+        {
+          "name": "facwf",
+          "type": "float",
+          "role": "in",
+          "array_id": 13
+        },
+        {
+          "name": "fice",
+          "type": "float",
+          "role": "in",
+          "array_id": 14
+        },
+        {
+          "name": "tisfc",
+          "type": "float",
+          "role": "in",
+          "array_id": 15
+        },
+        {
+          "name": "ialbflg",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "sfcalb",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        }
+      ],
+      "n_track_slots": 1
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_setalb.cu",
+  "orig_source_sha256": "93b4784e24dbf4320a9ce7b1299f709f64b16917092155070defb22cc2e27798",
+  "included_sha256": {},
+  "cast_notes": []
+}

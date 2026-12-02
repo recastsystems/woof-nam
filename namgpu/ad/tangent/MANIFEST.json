@@ -1,0 +1,7 @@
+{
+ "about": "Generated tangent-linear (and generated adjoint) kernels used by gate 2 against the hand-written adjoints. Made by tools/ad_regen.py with gpuwm's cuda-ad-gen from the forward file named; regenerate after any change to it.",
+ "entries": [
+  {"stem": "dyn_pgforce_pgf", "forward": "dyn_pgforce_pgf.cu", "kernels": ["dyn_pgforce_pgf"],
+   "notice": "NOAA/NCEP NAM (NMMB dynamics), a US Government work; see NOTICE"}
+ ]
+}

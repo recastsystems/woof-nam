@@ -77,6 +77,9 @@ jobs:
           python -m build
           ls -l dist
 
+      - name: sdist carries the docs and release notes
+        run: python tools/sdist_check.py dist/*.tar.gz
+
       - name: CPU import smoke (built wheel)
         run: |
           python -m venv /tmp/smoke

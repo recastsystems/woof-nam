@@ -1,0 +1,57 @@
+{
+  "source": "phys_rrtm_sw_taumol26.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "rrtm_sw_taumol26",
+      "tl_name": "rrtm_sw_taumol26_tl",
+      "ad_name": "rrtm_sw_taumol26_ad",
+      "args": [
+        {
+          "name": "colmol",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "rayl",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "nlay",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "taug",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "taur",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        }
+      ],
+      "n_track_slots": 2
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_sw_taumol26.cu",
+  "orig_source_sha256": "c1e30c2178e73e4764fb80aa27b9f8f17925c0f839b212c384ef86f40940ff06",
+  "included_sha256": {},
+  "cast_notes": []
+}

@@ -1,0 +1,277 @@
+{
+  "source": "phys_rrtm_sw_setcoef.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "rrtm_sw_setcoef",
+      "tl_name": "rrtm_sw_setcoef_tl",
+      "ad_name": "rrtm_sw_setcoef_ad",
+      "args": [
+        {
+          "name": "pavel",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "tavel",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "h2ovmr",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "preflog",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "tref",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "nlay",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "laytrop",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "jp",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "jt",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "jt1",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "fac00",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "fac01",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "fac10",
+          "type": "float",
+          "role": "out",
+          "track_slot": 2
+        },
+        {
+          "name": "fac11",
+          "type": "float",
+          "role": "out",
+          "track_slot": 3
+        },
+        {
+          "name": "selffac",
+          "type": "float",
+          "role": "out",
+          "track_slot": 4
+        },
+        {
+          "name": "selffrac",
+          "type": "float",
+          "role": "out",
+          "track_slot": 5
+        },
+        {
+          "name": "indself",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "forfac",
+          "type": "float",
+          "role": "out",
+          "track_slot": 6
+        },
+        {
+          "name": "forfrac",
+          "type": "float",
+          "role": "out",
+          "track_slot": 7
+        },
+        {
+          "name": "indfor",
+          "type": "int",
+          "role": "passive_ptr"
+        }
+      ],
+      "n_track_slots": 8
+    },
+    {
+      "name": "rrtm_sw_setcoef_chunk",
+      "tl_name": "rrtm_sw_setcoef_chunk_tl",
+      "ad_name": "rrtm_sw_setcoef_chunk_ad",
+      "args": [
+        {
+          "name": "pavel",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "tavel",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "h2ovmr",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "preflog",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "tref",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "ndayp",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "cstart",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nc",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nlay",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "laytrop",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "jp",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "jt",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "jt1",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "fac00",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "fac01",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "fac10",
+          "type": "float",
+          "role": "out",
+          "track_slot": 2
+        },
+        {
+          "name": "fac11",
+          "type": "float",
+          "role": "out",
+          "track_slot": 3
+        },
+        {
+          "name": "selffac",
+          "type": "float",
+          "role": "out",
+          "track_slot": 4
+        },
+        {
+          "name": "selffrac",
+          "type": "float",
+          "role": "out",
+          "track_slot": 5
+        },
+        {
+          "name": "indself",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "forfac",
+          "type": "float",
+          "role": "out",
+          "track_slot": 6
+        },
+        {
+          "name": "forfrac",
+          "type": "float",
+          "role": "out",
+          "track_slot": 7
+        },
+        {
+          "name": "indfor",
+          "type": "int",
+          "role": "passive_ptr"
+        }
+      ],
+      "n_track_slots": 8
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_sw_setcoef.cu",
+  "orig_source_sha256": "ba25b1e134805afa3d419cb8c2e5c303497ed3691832a002b63183346393e422",
+  "included_sha256": {},
+  "cast_notes": []
+}

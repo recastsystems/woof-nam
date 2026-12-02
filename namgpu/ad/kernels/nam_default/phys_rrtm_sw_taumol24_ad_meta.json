@@ -1,0 +1,183 @@
+{
+  "source": "phys_rrtm_sw_taumol24.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_rrtm_sw_taumol24",
+      "tl_name": "phys_rrtm_sw_taumol24_tl",
+      "ad_name": "phys_rrtm_sw_taumol24_ad",
+      "args": [
+        {
+          "name": "colamt",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "colmol",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "jp",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "jt",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "jt1",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "fac00",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "fac01",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "fac10",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "fac11",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "selffac",
+          "type": "float",
+          "role": "in",
+          "array_id": 6
+        },
+        {
+          "name": "selffrac",
+          "type": "float",
+          "role": "in",
+          "array_id": 7
+        },
+        {
+          "name": "indself",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "forfac",
+          "type": "float",
+          "role": "in",
+          "array_id": 8
+        },
+        {
+          "name": "forfrac",
+          "type": "float",
+          "role": "in",
+          "array_id": 9
+        },
+        {
+          "name": "indfor",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "laytrop",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "absa",
+          "type": "float",
+          "role": "in",
+          "array_id": 10
+        },
+        {
+          "name": "absb",
+          "type": "float",
+          "role": "in",
+          "array_id": 11
+        },
+        {
+          "name": "selfref",
+          "type": "float",
+          "role": "in",
+          "array_id": 12
+        },
+        {
+          "name": "forref",
+          "type": "float",
+          "role": "in",
+          "array_id": 13
+        },
+        {
+          "name": "rayla",
+          "type": "float",
+          "role": "in",
+          "array_id": 14
+        },
+        {
+          "name": "raylb",
+          "type": "float",
+          "role": "in",
+          "array_id": 15
+        },
+        {
+          "name": "abso3a",
+          "type": "float",
+          "role": "in",
+          "array_id": 16
+        },
+        {
+          "name": "abso3b",
+          "type": "float",
+          "role": "in",
+          "array_id": 17
+        },
+        {
+          "name": "taug",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "taur",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "nlay",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 2
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_sw_taumol24.cu",
+  "orig_source_sha256": "323dcd4b36c2f266e4a6efe17b51a0b4615be7994d2731d22941b0e87bd178d7",
+  "included_sha256": {},
+  "cast_notes": []
+}

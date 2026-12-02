@@ -1,0 +1,387 @@
+{
+  "source": "phys_rrtm_grrad_clouds.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "grrad_clouds_gfdl_fill",
+      "tl_name": "grrad_clouds_gfdl_fill_tl",
+      "ad_name": "grrad_clouds_gfdl_fill_ad",
+      "args": [
+        {
+          "name": "clouds",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "cldf",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "tauclouds",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "LM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "LMK",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "kd",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 1
+    },
+    {
+      "name": "grrad_top_copy",
+      "tl_name": "grrad_top_copy_tl",
+      "ad_name": "grrad_top_copy_ad",
+      "args": [
+        {
+          "name": "arr",
+          "type": "float",
+          "role": "inout",
+          "array_id": 0,
+          "track_slot": 0
+        },
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "LMK",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nfield",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lya0",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lyb0",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 1
+    },
+    {
+      "name": "grrad_clouds_np8_prep",
+      "tl_name": "grrad_clouds_np8_prep_tl",
+      "ad_name": "grrad_clouds_np8_prep_ad",
+      "args": [
+        {
+          "name": "tracer1",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "qc2d",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "qi2d",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "qs2d",
+          "type": "float",
+          "role": "out",
+          "track_slot": 2
+        },
+        {
+          "name": "ni2d",
+          "type": "float",
+          "role": "out",
+          "track_slot": 3
+        },
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "LMK",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "epsq",
+          "type": "float",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 4
+    },
+    {
+      "name": "grrad_clouds_diag_vvel",
+      "tl_name": "grrad_clouds_diag_vvel_tl",
+      "ad_name": "grrad_clouds_diag_vvel_ad",
+      "args": [
+        {
+          "name": "vvl",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "vvel",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "LM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "kd",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 1
+    },
+    {
+      "name": "grrad_clouds_diag_cvt",
+      "tl_name": "grrad_clouds_diag_cvt_tl",
+      "ad_name": "grrad_clouds_diag_cvt_ad",
+      "args": [
+        {
+          "name": "cvt",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "cvb",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "cvt1",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "cvb1",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 2
+    },
+    {
+      "name": "grrad_clouds_albedo",
+      "tl_name": "grrad_clouds_albedo_tl",
+      "ad_name": "grrad_clouds_albedo_ad",
+      "args": [
+        {
+          "name": "salbedo",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "sm",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "coszen",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "sfcalbedo",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "smx",
+          "type": "float",
+          "role": "inout",
+          "array_id": 3,
+          "track_slot": 1
+        },
+        {
+          "name": "czmean",
+          "type": "float",
+          "role": "out",
+          "track_slot": 2
+        },
+        {
+          "name": "alvsf",
+          "type": "float",
+          "role": "out",
+          "track_slot": 3
+        },
+        {
+          "name": "alnsf",
+          "type": "float",
+          "role": "out",
+          "track_slot": 4
+        },
+        {
+          "name": "alvwf",
+          "type": "float",
+          "role": "out",
+          "track_slot": 5
+        },
+        {
+          "name": "alnwf",
+          "type": "float",
+          "role": "out",
+          "track_slot": 6
+        },
+        {
+          "name": "facsf",
+          "type": "float",
+          "role": "out",
+          "track_slot": 7
+        },
+        {
+          "name": "facwf",
+          "type": "float",
+          "role": "out",
+          "track_slot": 8
+        },
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 9
+    },
+    {
+      "name": "grrad_clouds_clw",
+      "tl_name": "grrad_clouds_clw_tl",
+      "ad_name": "grrad_clouds_clw_ad",
+      "args": [
+        {
+          "name": "tracer1",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "clw",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "LMK",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ntcw0",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ncld",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "epsq",
+          "type": "float",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 1
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_grrad_clouds.cu",
+  "orig_source_sha256": "3603db9fa1435087e8b600d097249fdd8cbf7600b307ba6bdf4ecc0de1794958",
+  "included_sha256": {},
+  "cast_notes": []
+}

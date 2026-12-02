@@ -36,6 +36,7 @@
 // Fast numerics (fmad on), single precision.
 
 #include "nmmb_common.cuh"
+#include "adv_boundary_point.cuh"
 
 __device__ __forceinline__ void adv1_bndry_uv_point(
     const float* __restrict__ u,
@@ -96,8 +97,9 @@ extern "C" __global__ void dyn_adv1_bndry_uv(
     float* __restrict__ tcv,             // TCV  [LM,JM,IM] inout
     const int JOFF, const int JMG)       // row slab (nmmb_common.cuh): domain tests on the global row
 {
-    POINT_IJL
-    if (i0 >= IM || j0 >= JM) return;
+    int i0, j0;
+    const int l0 = blockIdx.z;
+    if (!adv_boundary_point(IM, JM, lnsad, i0, j0)) return;
     if (l0 >= LM) return;
     const int jg = j0 + JOFF;
     if (NMMB_SLAB_EDGE(j0, JM, jg, JMG, 1)) return;   // reads j0-1..j0+1

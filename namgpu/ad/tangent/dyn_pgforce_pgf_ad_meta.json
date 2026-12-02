@@ -1,0 +1,29 @@
+{
+  "source": "namgpu/kernels/dyn_pgforce_pgf.cu",
+  "source_sha256": "3beaec35b1d904c22f1d9e4b69ff0eb179dc09249b123d63b16c8001bd65070b",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "dyn_pgforce_pgf",
+      "tl_name": "dyn_pgforce_pgf_tl",
+      "ad_name": "dyn_pgforce_pgf_ad",
+      "args": [
+        {"name": "PINT", "type": "float", "role": "in", "array_id": 0},
+        {"name": "FIM_3D", "type": "float", "role": "in", "array_id": 1},
+        {"name": "APEL_3D", "type": "float", "role": "in", "array_id": 2},
+        {"name": "DFI_3D", "type": "float", "role": "in", "array_id": 3},
+        {"name": "PCX", "type": "float", "role": "out"},
+        {"name": "PCY", "type": "float", "role": "out"},
+        {"name": "PCNE", "type": "float", "role": "out"},
+        {"name": "PCNW", "type": "float", "role": "out"},
+        {"name": "PGX_3D", "type": "float", "role": "out"},
+        {"name": "PGY_3D", "type": "float", "role": "out"},
+        {"name": "PGNE_3D", "type": "float", "role": "out"},
+        {"name": "PGNW_3D", "type": "float", "role": "out"},
+        {"name": "IM", "type": "int", "role": "passive_scalar"},
+        {"name": "JM", "type": "int", "role": "passive_scalar"},
+        {"name": "LM", "type": "int", "role": "passive_scalar"}
+      ]
+    }
+  ]
+}

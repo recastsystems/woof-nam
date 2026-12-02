@@ -64,6 +64,19 @@ def _mod(name):
     return importlib.import_module(f"namgpu.physics.rrtm.{name}")
 
 
+#: NAMGPU_FAST_KERNELS=1 (experimental, off by default): launch spcvrtc once per spectral band (14 launches) in place of
+#: once per g-point (112). Each column still visits its band's g-points in the original order through the same
+#: single-g-point routine, so the fluxes are the same bits (tests/test_sw_band_gpu.py); off (the default) the launches
+#: are the released ones. Never with a launch hook set (namgpu.ad recording a step): the band kernel is not seen by the hook, so a
+#: recorded step keeps the per-g-point launches it records.
+def _packed_depths(tg, tr):
+    """(tg, tr) for the per-band spcvrtc launch when NAMGPU_FAST_KERNELS=1 and no launch hook is set, else None."""
+    from namgpu import kernels
+    if not kernels.fast_kernels() or kernels.LAUNCH_HOOK is not None:
+        return None
+    return tg, tr
+
+
 def _tab(ctx, key, loader):
     t = ctx.tables.get(key)
     if t is None:
@@ -310,6 +323,27 @@ def band29(ctx, ch, cstart, nc):
         _put(ch, 29, out["taug29"], out["taur29"])
 
 
+def _plane_major(a):
+    """Return contiguous [plane, level, 1, column] optics from the SW chunk [column, level, plane].
+
+    Default: CuPy's copy of the transposed view, as before. NAMGPU_FAST_KERNELS=1 (experimental): one launch of
+    kernels/rrtm_sw_transpose.cu, a 32 x 33 shared-memory tile that moves the raw 32-bit words, so the result is
+    the same words. Strided, non-float32 or narrow (< 32 column) inputs, and namgpu.ad recordings, keep the copy."""
+    import cupy as cp
+    from namgpu import kernels
+
+    nc, nlay, nplanes = a.shape
+    shape = (nplanes, nlay, 1, nc)
+    if (not kernels.fast_kernels() or kernels.LAUNCH_HOOK is not None or not a.flags.c_contiguous
+            or a.dtype != cp.float32 or nc < 32 or (nc + 31) // 32 > 65535 or nlay > 65535):
+        return cp.ascontiguousarray(a.transpose(2, 1, 0)).reshape(shape)
+    out = cp.empty(shape, dtype=a.dtype)
+    grid = ((nplanes + 31) // 32, (nc + 31) // 32, nlay)
+    kernels.get("rrtm_sw_transpose", "rrtm_sw_transpose")(
+        grid, (32, 8, 1), (a, out, np.int32(nc), np.int32(nlay), np.int32(nplanes)))
+    return out
+
+
 # --- spcvrtc (radsw_main_nmmb.f:1079-1085, isubcsw <= 0) ----------------------------------------------------
 def spcvrtc(ctx, ch, cstart, nc):
     import cupy as cp
@@ -323,9 +357,9 @@ def spcvrtc(ctx, ch, cstart, nc):
                "albbm": cp.ascontiguousarray(ch["albbm"].T).reshape(2, 1, nc),
                "albdf": cp.ascontiguousarray(ch["albdf"].T).reshape(2, 1, nc),
                "cldfrc": cp.ascontiguousarray(ch["cldfrc"].T).reshape(nlay, 1, nc)}
-        tg = cp.ascontiguousarray(ch["taug"].transpose(2, 1, 0)).reshape(NGPTSW, nlay, 1, nc)
-        tr = cp.ascontiguousarray(ch["taur"].transpose(2, 1, 0)).reshape(NGPTSW, nlay, 1, nc)
-        opt = {n: cp.ascontiguousarray(ch[n].transpose(2, 1, 0)).reshape(NBDSW, nlay, 1, nc)
+        tg = _plane_major(ch["taug"])
+        tr = _plane_major(ch["taur"])
+        opt = {n: _plane_major(ch[n])
                for n in ("tauae", "ssaae", "asyae", "taucw", "ssacw", "asycw")}
         sz = cp.ascontiguousarray(ch["sfluxzen"].T).reshape(NGPTSW, 1, nc)
         exp_tbl = ctx.tables.get("rrtm_sw_exp_tbl")
@@ -334,7 +368,7 @@ def spcvrtc(ctx, ch, cstart, nc):
             ctx.tables["rrtm_sw_exp_tbl"] = exp_tbl
         out = m.alloc_outputs(nlay, 1, nc)
     m.spcvrtc(inp, out, lambda jg: (tg[jg - 1], tr[jg - 1]), lambda ib: {n: a[ib - 1] for n, a in opt.items()},
-              exp_tbl, sz, stream=ctx.stream)
+              exp_tbl, sz, stream=ctx.stream, packed_depths=_packed_depths(tg, tr))
     with ctx.stream:
         for n in ("fxupc", "fxdnc", "fxup0", "fxdn0"):
             ch[n][...] = out[n].reshape(NBDSW, nlp1, nc).transpose(2, 1, 0)

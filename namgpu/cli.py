@@ -21,14 +21,16 @@ class HelpFormatter(argparse.RawDescriptionHelpFormatter):
 # name -> (module, summary). The module's main(argv) does the work and owns --help.
 COMMANDS = {
     "fetch": ("namgpu.init.init_fetch_case",
-              "download one case's inputs from NOAA's open data on AWS (NAM analysis, GFS, MRMS)"),
+              "download one case's inputs: the NAM analysis, GFS and MRMS from NOAA's open data on AWS, or another "
+              "start source's (--source: IFS, ERA5, GEFS, RAP, HRRR, RRFS, AIFS, AIGFS)"),
     "static": ("namgpu.init.gfs_start",
                "build the NAM grid's static surface fields once (needed by GFS starts)"),
     "init": ("namgpu.run_init_case",
              "build the initial state only and write its 0 h history and maps (no forecast)"),
     "nest": ("namgpu.nest.cli",
-             "run a 3, 4, 5 or 12 km domain anywhere on Earth from GFS, IFS or a WOOF-NAM parent: static, "
-             "start, boundaries, forecast, maps and sheets in one command"),
+             "run a 1.5, 3, 4, 5, 7.6 or 12 km domain anywhere on Earth from GFS, IFS, ERA5, GEFS, RAP, HRRR, "
+             "RRFS, AIFS, AIGFS or a WOOF-NAM parent: static, start, boundaries, forecast, maps and sheets in "
+             "one command"),
     "suite": ("namgpu.suite.cli",
               "one cycle of the WOOF-NAM suite: the 12 km parent and the CONUS, Alaska, Hawaii, Puerto Rico and "
               "fire-weather nests NCEP ran beside it, with their GRIB2 files, on every card of one machine"),
@@ -47,6 +49,9 @@ COMMANDS = {
                  "write the hourly NAM product files (nam.tHHz.awphysFF.tm00.grib2 on grid 218) from a run's history"),
     "inventory": ("namgpu.products.inventory",
                   "account for every archived NAM record and level, and check existing GRIB2 message bytes"),
+    "fetch-geog": ("namgpu.geog_fetch",
+                   "stage the WPS_GEOG terrain and land data `nest`, `suite` and `run` read under ~/WPS_GEOG, with "
+                   "gpuwm's pinned fetch (--terrain-only: the terrain alone, all the 12 km `run` reads)"),
     "fetch-bridges": ("namgpu.exporter",
                       "download the GRIB2 writer `woof-nam products` uses (rw_rrfs_upp), checked against this "
                       "release's SHA-256 pin"),
@@ -65,6 +70,13 @@ COMMANDS = {
                 "WOOF site's table)"),
     "licence-check": ("namgpu.licence_check",
                       "check the per-file licence notices in this install"),
+    "adjoint-test": ("namgpu.ad._door_test",
+                     "check the adjoint of the step against finite differences of the forecast, on a built-in "
+                     "test state or a run's restart: the covered suite (RRTMGP, YSU) by default, the NAM "
+                     "default suite without convection with --suite nam-default (experimental; "
+                     "docs/adjoint.md)"),
+    "sensitivity": ("namgpu.ad._door_sensitivity",
+                    "the gradient of a forecast quantity with respect to the state some steps earlier (the adjoint)"),
 }
 
 SIDE_BY_SIDE_HELP = """\
@@ -170,7 +182,15 @@ def main(argv=None) -> int:
         rest = ["nest", *rest]                # namgpu.nest.cli parses the subcommand itself (tools/woof-nam nest)
     sys.argv[0] = f"woof-nam {cmd}"          # the command's name in its usage lines
     with _CommandProg(f"woof-nam {cmd}"):
-        rc = importlib.import_module(mod_name).main(rest)
+        try:
+            rc = importlib.import_module(mod_name).main(rest)
+        except FileNotFoundError as e:
+            # a WPS_GEOG dataset the command reads is not on disk (static_build.GeogMissing): its one line, which
+            # names every missing dataset and the command that fetches them, in place of a traceback
+            if type(e).__name__ != "GeogMissing":
+                raise
+            print(f"woof-nam {cmd}: refused: {e}", file=sys.stderr, flush=True)
+            return 2
     return int(rc or 0)
 
 

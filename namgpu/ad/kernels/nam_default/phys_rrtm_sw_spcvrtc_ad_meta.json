@@ -1,0 +1,290 @@
+{
+  "source": "phys_rrtm_sw_spcvrtc.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_rrtm_sw_spcvrtc",
+      "tl_name": "phys_rrtm_sw_spcvrtc_tl",
+      "ad_name": "phys_rrtm_sw_spcvrtc_ad",
+      "args": [
+        {
+          "name": "ssolar",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "cosz",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "sntz",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "albbm",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "albdf",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "cldfrc",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "cf1",
+          "type": "float",
+          "role": "in",
+          "array_id": 6
+        },
+        {
+          "name": "cf0",
+          "type": "float",
+          "role": "in",
+          "array_id": 7
+        },
+        {
+          "name": "taug",
+          "type": "float",
+          "role": "in",
+          "array_id": 8
+        },
+        {
+          "name": "taur",
+          "type": "float",
+          "role": "in",
+          "array_id": 9
+        },
+        {
+          "name": "tauae",
+          "type": "float",
+          "role": "in",
+          "array_id": 10
+        },
+        {
+          "name": "ssaae",
+          "type": "float",
+          "role": "in",
+          "array_id": 11
+        },
+        {
+          "name": "asyae",
+          "type": "float",
+          "role": "in",
+          "array_id": 12
+        },
+        {
+          "name": "taucw",
+          "type": "float",
+          "role": "in",
+          "array_id": 13
+        },
+        {
+          "name": "ssacw",
+          "type": "float",
+          "role": "in",
+          "array_id": 14
+        },
+        {
+          "name": "asycw",
+          "type": "float",
+          "role": "in",
+          "array_id": 15
+        },
+        {
+          "name": "exp_tbl",
+          "type": "float",
+          "role": "in",
+          "array_id": 16
+        },
+        {
+          "name": "fxupc",
+          "type": "float",
+          "role": "inout",
+          "array_id": 17,
+          "track_slot": 0
+        },
+        {
+          "name": "fxdnc",
+          "type": "float",
+          "role": "inout",
+          "array_id": 18,
+          "track_slot": 1
+        },
+        {
+          "name": "fxup0",
+          "type": "float",
+          "role": "inout",
+          "array_id": 19,
+          "track_slot": 2
+        },
+        {
+          "name": "fxdn0",
+          "type": "float",
+          "role": "inout",
+          "array_id": 20,
+          "track_slot": 3
+        },
+        {
+          "name": "ftoadc",
+          "type": "float",
+          "role": "out",
+          "track_slot": 4
+        },
+        {
+          "name": "ftoauc",
+          "type": "float",
+          "role": "out",
+          "track_slot": 5
+        },
+        {
+          "name": "ftoau0",
+          "type": "float",
+          "role": "inout",
+          "array_id": 21,
+          "track_slot": 6
+        },
+        {
+          "name": "fsfcuc",
+          "type": "float",
+          "role": "out",
+          "track_slot": 7
+        },
+        {
+          "name": "fsfcu0",
+          "type": "float",
+          "role": "inout",
+          "array_id": 22,
+          "track_slot": 8
+        },
+        {
+          "name": "fsfcdc",
+          "type": "float",
+          "role": "out",
+          "track_slot": 9
+        },
+        {
+          "name": "fsfcd0",
+          "type": "float",
+          "role": "inout",
+          "array_id": 23,
+          "track_slot": 10
+        },
+        {
+          "name": "sfbmc",
+          "type": "float",
+          "role": "inout",
+          "array_id": 24,
+          "track_slot": 11
+        },
+        {
+          "name": "sfdfc",
+          "type": "float",
+          "role": "inout",
+          "array_id": 25,
+          "track_slot": 12
+        },
+        {
+          "name": "sfbm0",
+          "type": "float",
+          "role": "inout",
+          "array_id": 26,
+          "track_slot": 13
+        },
+        {
+          "name": "sfdf0",
+          "type": "float",
+          "role": "inout",
+          "array_id": 27,
+          "track_slot": 14
+        },
+        {
+          "name": "suvbfc",
+          "type": "float",
+          "role": "out",
+          "track_slot": 15
+        },
+        {
+          "name": "suvbf0",
+          "type": "float",
+          "role": "inout",
+          "array_id": 28,
+          "track_slot": 16
+        },
+        {
+          "name": "sfluxzen",
+          "type": "float",
+          "role": "in",
+          "array_id": 29
+        },
+        {
+          "name": "jg",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ib_g",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ibd_g",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "first_g",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "last_g",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nlay",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nlp1",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "iswmode",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 17
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_sw_spcvrtc.cu",
+  "orig_source_sha256": "eadd8b60ca68a39b4613ac65e0bd6834c52ce1dbdda009cd83e1cdd645f52773",
+  "included_sha256": {},
+  "cast_notes": []
+}

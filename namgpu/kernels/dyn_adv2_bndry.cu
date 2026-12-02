@@ -33,6 +33,7 @@
 // its own cell, so there are no races. No host sync, no device malloc, no printf.
 
 #include "nmmb_common.cuh"
+#include "adv_boundary_point.cuh"
 
 extern "C" __global__ void dyn_adv2_bndry_upstream(
     const int im, const int jm, const int lm,
@@ -45,10 +46,9 @@ extern "C" __global__ void dyn_adv2_bndry_upstream(
     float* tcs,                          // [NT,LM,JM,IM], added to
     const int JOFF, const int JMG)       // row slab (nmmb_common.cuh): domain tests on the global row
 {
-    const int i0 = blockIdx.x * blockDim.x + threadIdx.x;
-    const int j0 = blockIdx.y * blockDim.y + threadIdx.y;
+    int i0, j0;
     const int l0 = blockIdx.z;
-    if (i0 >= im || j0 >= jm) return;
+    if (!adv_boundary_point(im, jm, lnsad, i0, j0)) return;
     const int jg = j0 + JOFF;
     if (NMMB_SLAB_EDGE(j0, jm, jg, JMG, 1)) return;   // reads j0-1..j0+1
 

@@ -215,6 +215,10 @@ def _door(monkeypatch, tmp_path, seen, fetched):
     monkeypatch.setattr(ncli, "_static_meta", lambda p: {})
     monkeypatch.setattr(ncli, "_write", lambda *a, **k: None)
     monkeypatch.setattr(ncli, "STATIC_CACHE", tmp_path / "static")
+    # the geography check stood in too: a machine with no WPS_GEOG (a CI runner) is refused there before the door
+    # reaches what these tests check
+    from namgpu.init import static_build
+    monkeypatch.setattr(static_build, "missing", lambda roots=None, datasets=None: [])
 
     def run_logged(cmd, env, log, sampler, marks=()):
         seen.append(list(cmd))

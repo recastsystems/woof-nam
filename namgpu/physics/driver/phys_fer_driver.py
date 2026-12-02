@@ -64,7 +64,10 @@ def _snow_accumulate(rainncv, sr, acc):
         import cupy as cp  # noqa: PLC0415
         _SNOW_KERNEL = cp.ElementwiseKernel("float32 r, float32 s", "float32 acc", "acc += r * s",
                                             "phys_fer_driver_snownc")
-    _SNOW_KERNEL(rainncv, sr, acc)
+    if kernels.LAUNCH_HOOK is None:
+        _SNOW_KERNEL(rainncv, sr, acc)
+    else:                                   # namgpu.ad recording (kernels.LAUNCH_HOOK)
+        kernels.LAUNCH_HOOK(UNIT, "phys_fer_driver_snownc", _SNOW_KERNEL, "elementwise")(rainncv, sr, acc)
 K_PREP = "phys_fer_driver_prep"
 K_POST = "phys_fer_driver_post"
 K_PRECIP = "phys_fer_driver_precip"

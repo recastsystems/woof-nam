@@ -1,0 +1,861 @@
+{
+  "n_files": 62,
+  "n_generated_ok": 62,
+  "results": [
+    {
+      "cu": "phys_bmj_bmjdrv.cu",
+      "source_label": "namgpu/kernels/phys_bmj_bmjdrv.cu",
+      "stem": "phys_bmj_bmjdrv",
+      "sha256": "6e6d7ac2caa95821ce6dc6298314835e0f680fed86a3068da029bcb4d962365d",
+      "includes": {
+        "phys_bmj_column.cuh": "65edcba038c0ed63465dbbdfecbf87144b40f25d5438958ca251192964fc9468",
+        "phys_bmj_ttblex.cu": "01dc6d7aa090c01e2dc78f4c9e989b46c3c7ccf5010507cf409f3101e30fb0e2"
+      },
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_bmj_bmjdrv_column"
+      ]
+    },
+    {
+      "cu": "phys_bmj_driver.cu",
+      "source_label": "namgpu/kernels/phys_bmj_driver.cu",
+      "stem": "phys_bmj_driver",
+      "sha256": "9fe9ef0a3a653843464af1e85aa767c57297e94b551292e3c4ca9a82534d43e5",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_bmj_driver_rad_reset",
+        "phys_bmj_driver_prep",
+        "phys_bmj_driver_post"
+      ]
+    },
+    {
+      "cu": "phys_jsfc_jsfc.cu",
+      "source_label": "namgpu/kernels/phys_jsfc_jsfc.cu",
+      "stem": "phys_jsfc_jsfc",
+      "sha256": "2a615a29d9070019aa9dfef0966f3264d278ff0220eb83b0f8521ad5e9b4a6c7",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_jsfc_jsfc_pre",
+        "phys_jsfc_jsfc_post"
+      ]
+    },
+    {
+      "cu": "phys_jsfc_sfcdif.cu",
+      "source_label": "namgpu/kernels/phys_jsfc_sfcdif.cu",
+      "stem": "phys_jsfc_sfcdif",
+      "sha256": "bcc50dae88d28596d9bac4d9dbf84411d3a911806e6c8805fb95951a67f470ac",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_jsfc_sfcdif_column"
+      ]
+    },
+    {
+      "cu": "phys_myj_myjpbl.cu",
+      "source_label": "namgpu/kernels/phys_myj_myjpbl.cu",
+      "stem": "phys_myj_myjpbl",
+      "sha256": "942f3efcfcfaf28283cd828386ba128f29916590a2a3881a341080c23589bdcc",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_myj_myjpbl_column"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_aer_property.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_aer_property.cu",
+      "stem": "phys_rrtm_aer_property",
+      "sha256": "000f6edb483129477e0b26bb90445f8d1f21313ff2a0a6d8a246c8d4963f4bd4",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_aer_property_column"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_coszmn.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_coszmn.cu",
+      "stem": "phys_rrtm_coszmn",
+      "sha256": "24f7e1a5707aa75f64d95973c57a9332b3bfd6fbfdb5afc8f17b26f58e0ca489",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_coszmn"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_dayparts.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_dayparts.cu",
+      "stem": "phys_rrtm_dayparts",
+      "sha256": "f7f9a5c0b7c52867472c2a8cb07dbdb8f0a9291f6feb09a998b979ba9230f553",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_dayparts_cosz",
+        "phys_rrtm_dayparts_scatter",
+        "phys_rrtm_dayparts_len"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_driver_call.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_driver_call.cu",
+      "stem": "phys_rrtm_driver_call",
+      "sha256": "c8e44f2cce6290b40cd023aeb1750d6d2afea76921427fb87b9b20ff657660dc",
+      "includes": {
+        "phys_fer_fpvs.cu": "a3dd7fa19e9e072ef75211c0776bedd2846593dc52b1b0b6bd0a6b410d73adda",
+        "fer_fpvs_common.cuh": "ef909660ee9d111670519cbc3c2d392994129b2cfa187e671c7e3a496ed3f9b2"
+      },
+      "cast_notes": [
+        {
+          "file": "phys_rrtm_driver_call.cu",
+          "expr": "PRSLK = (float)pow((double)prsl * 0.01, (double)RRTM_R_OVER_CP)",
+          "reason": "Active (double) cast caught by ad_dual_rev.cuh deleted operator double(); promoted to derivative-preserving powf(prsl * 0.01f, RRTM_R_OVER_CP) in AD_REAL=double."
+        },
+        {
+          "file": "phys_rrtm_driver_call.cu",
+          "expr": "VVEL = (float)((double)OMGALF[cl] * 1000.0 * (double)prsl * (double)rtvr)",
+          "reason": "Active (double) cast caught by ad_dual_rev.cuh deleted operator double(); promoted to derivative-preserving OMGALF[cl] * 1000.0f * prsl * rtvr in AD_REAL=double."
+        }
+      ],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "fer_fpvs_eval",
+        "phys_rrtm_driver_call"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_driver_post.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_driver_post.cu",
+      "stem": "phys_rrtm_driver_post",
+      "sha256": "a31b65230765c41b26224ad59261de811fe4fa45f28419001278f04722d0a6f1",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_post_outputs",
+        "rrtm_post_cloud_old"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_driver_prep.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_driver_prep.cu",
+      "stem": "phys_rrtm_driver_prep",
+      "sha256": "05c90b73750daccf78246026b4904e4dac93661668a8d837f21929abd0e4eaf4",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_prep_p8w",
+        "rrtm_prep_columns"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_getgases.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_getgases.cu",
+      "stem": "phys_rrtm_getgases",
+      "sha256": "625e8417c1d496a9b618645b7792be01a66af0e47c128a52f88f2d8577ca81f1",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_getgases"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_getozn.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_getozn.cu",
+      "stem": "phys_rrtm_getozn",
+      "sha256": "84838eb4de026a62863b8b039da043752d1fa2f572c5e3ef73d31257164c9160",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_getozn"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_grrad_clouds.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_grrad_clouds.cu",
+      "stem": "phys_rrtm_grrad_clouds",
+      "sha256": "3603db9fa1435087e8b600d097249fdd8cbf7600b307ba6bdf4ecc0de1794958",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "grrad_clouds_gfdl_fill",
+        "grrad_top_copy",
+        "grrad_clouds_np8_prep",
+        "grrad_clouds_diag_vvel",
+        "grrad_clouds_diag_cvt",
+        "grrad_clouds_albedo",
+        "grrad_clouds_clw"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_grrad_gases.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_grrad_gases.cu",
+      "stem": "phys_rrtm_grrad_gases",
+      "sha256": "1b4d4b0c7f031cabe97d40568eda058178ba9652a99f4c9f849100e40c04e1f4",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_grrad_gases"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_grrad_lw.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_grrad_lw.cu",
+      "stem": "phys_rrtm_grrad_lw",
+      "sha256": "c5d5c479f2b99bff38dadbb02e7f6f1ec3159bc6682bae2e7a2519475c36e9d2",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "grrad_lw_pre",
+        "grrad_lw_post_heat",
+        "grrad_lw_post_flux"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_grrad_setup.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_grrad_setup.cu",
+      "stem": "phys_rrtm_grrad_setup",
+      "sha256": "6cc507751657d1efe780c94187794a80dee5d383837272eb45283879cb2f5213",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_grrad_setup"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_grrad_sw.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_grrad_sw.cu",
+      "stem": "phys_rrtm_grrad_sw",
+      "sha256": "a71d1d206d18f3be25c942b47b7d0315801dc03d5badfcc45e6d7bf45e7b39e1",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "grrad_sw_sfalb",
+        "grrad_sw_daymask",
+        "grrad_sw_scatter",
+        "grrad_sw_htr",
+        "grrad_sw_fluxes"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_cldprop.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_cldprop.cu",
+      "stem": "phys_rrtm_lw_cldprop",
+      "sha256": "55994c9ff3915ada63abf0677aefc91cdbd07feb15c44c8fb1abfbcedab46499",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_lw_cldprop"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_lwrad.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_lwrad.cu",
+      "stem": "phys_rrtm_lw_lwrad",
+      "sha256": "816c7936a35b6189b7ff7d6f9a3c0c03fca23b2add1730dcc38affc86ca8aae4",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "lwrad_prep",
+        "lwrad_post"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_rtrnmr.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_rtrnmr.cu",
+      "stem": "phys_rrtm_lw_rtrnmr",
+      "sha256": "5c6b63cbc44fe71bac9f286d472d928f0d51ddfcc4480b58abebf8364a81b16d",
+      "includes": {
+        "phys_rrtm_lw_rtrnmr_body.cuh": "9e98ea57c2cfe6a8a9b1ae8aa0b9334ef2dd6df5b4b96e715ea4a974ca8ccc8f"
+      },
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_lw_rtrnmr_sf"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_setcoef.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_setcoef.cu",
+      "stem": "phys_rrtm_lw_setcoef",
+      "sha256": "db0350da90f7375ac2c9779fa89f395b9c2bce54179013b0c677106d3e44ae4a",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_lw_setcoef"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_taugb01.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_taugb01.cu",
+      "stem": "phys_rrtm_lw_taugb01",
+      "sha256": "ff8519aceb2f60e92acabe1722376e2ecfa504187298b616bb3ddd4c9f8375a0",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "taugb01_cols"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_taugb02.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_taugb02.cu",
+      "stem": "phys_rrtm_lw_taugb02",
+      "sha256": "987a7490713b3568042042f70d752f24f0bcc49060b34f4d8700ba5a273d0ce9",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_lw_taugb02"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_taugb03.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_taugb03.cu",
+      "stem": "phys_rrtm_lw_taugb03",
+      "sha256": "1b968b1eddd91b99a8ee54d29e538c44d7ced4889ae130f47e2223cc01fbc321",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_lw_taugb03"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_taugb04.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_taugb04.cu",
+      "stem": "phys_rrtm_lw_taugb04",
+      "sha256": "b487dd759bd098a74cb4078ab363a8ffcbe9354fc677f1300331756129cd643a",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_lw_taugb04"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_taugb05.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_taugb05.cu",
+      "stem": "phys_rrtm_lw_taugb05",
+      "sha256": "bf63d4d3c0653a6fd155cb499f6f681b6d2de39ef18610e7235cd1372b9fccbc",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_lw_taugb05"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_taugb06.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_taugb06.cu",
+      "stem": "phys_rrtm_lw_taugb06",
+      "sha256": "d37ea781d0b858c3b2923de141e32d1ca3c97ba5a59cc49c0c2502236860ea26",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_lw_taugb06"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_taugb07.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_taugb07.cu",
+      "stem": "phys_rrtm_lw_taugb07",
+      "sha256": "f5ce112d47bb5d2acf64c73ad835a8aefc3eff1095e721a57ce35c0ff3a319f3",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_lw_taugb07"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_taugb08.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_taugb08.cu",
+      "stem": "phys_rrtm_lw_taugb08",
+      "sha256": "220f987416c312a360ffeb7b790e00d9e0228678c9049ec95009b61c9d1bcef7",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_lw_taugb08"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_taugb09.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_taugb09.cu",
+      "stem": "phys_rrtm_lw_taugb09",
+      "sha256": "3e55a66bcf3af30ce9db2a96e14c637fe0435864350c64a41c9abe883e4caa78",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_lw_taugb09"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_taugb10.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_taugb10.cu",
+      "stem": "phys_rrtm_lw_taugb10",
+      "sha256": "fd929c3252e7c0f18fb42bae3510c99982700183be0d922a05f178cc3657e32d",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_lw_taugb10"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_taugb11.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_taugb11.cu",
+      "stem": "phys_rrtm_lw_taugb11",
+      "sha256": "9672d747f72fde06ebee3a55b96cad90f8b98a94ccc59608658eba1c9cd39fd5",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_lw_taugb11"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_taugb12.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_taugb12.cu",
+      "stem": "phys_rrtm_lw_taugb12",
+      "sha256": "a9b5680de5f6c2ecdf77560cf4482ace3c39ee8a9a3960a3405a86a0a58d119f",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_lw_taugb12"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_taugb13.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_taugb13.cu",
+      "stem": "phys_rrtm_lw_taugb13",
+      "sha256": "1858fbf1c296d6bd768d3de70f79a3b9435a0dc47c11e59ebef41a7fd63394b0",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_lw_taugb13"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_taugb14.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_taugb14.cu",
+      "stem": "phys_rrtm_lw_taugb14",
+      "sha256": "78dd668f4e570e3d1ba0a80afd73fca09904b9d61ab0df7d3164c383c150b43e",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_lw_taugb14"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_taugb15.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_taugb15.cu",
+      "stem": "phys_rrtm_lw_taugb15",
+      "sha256": "30bb5b66221766ab3848e5bd17b003523420986ac4b86930344cf08b526a400b",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_lw_taugb15"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_lw_taugb16.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_lw_taugb16.cu",
+      "stem": "phys_rrtm_lw_taugb16",
+      "sha256": "73644d984a0de8a02fa9dfbdc1710cfce8ca40b6dcbbf25910aad9a83bdcb015",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_lw_taugb16"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_progcld2.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_progcld2.cu",
+      "stem": "phys_rrtm_progcld2",
+      "sha256": "4fc6cfc1b742840334f6771db2b511be3e01f9e63d699fb754016b786f416c62",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_progcld2_column"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_setaer.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_setaer.cu",
+      "stem": "phys_rrtm_setaer",
+      "sha256": "ee2e69dc0724563e4f808acd7e7cf9ccd7d9c4136fe1e6b88d0f8e67f40a9525",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_setaer_zero",
+        "phys_rrtm_setaer_prep",
+        "phys_rrtm_setaer_volc"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_setalb.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_setalb.cu",
+      "stem": "phys_rrtm_setalb",
+      "sha256": "93b4784e24dbf4320a9ce7b1299f709f64b16917092155070defb22cc2e27798",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_setalb"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_setemis.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_setemis.cu",
+      "stem": "phys_rrtm_setemis",
+      "sha256": "d6ac0a724543f91a8db168e3fe8aceedafa907cefecbe03ecc4047dd339fd1b4",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_setemis"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_cldprop.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_cldprop.cu",
+      "stem": "phys_rrtm_sw_cldprop",
+      "sha256": "df73bc05058db78b45a4689b8c14281b68724b7f893e2926281b3541e7273296",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_sw_cldprop"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_setcoef.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_setcoef.cu",
+      "stem": "phys_rrtm_sw_setcoef",
+      "sha256": "ba25b1e134805afa3d419cb8c2e5c303497ed3691832a002b63183346393e422",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_sw_setcoef",
+        "rrtm_sw_setcoef_chunk"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_spcvrtc.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_spcvrtc.cu",
+      "stem": "phys_rrtm_sw_spcvrtc",
+      "sha256": "eadd8b60ca68a39b4613ac65e0bd6834c52ce1dbdda009cd83e1cdd645f52773",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_sw_spcvrtc"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_swrad.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_swrad.cu",
+      "stem": "phys_rrtm_sw_swrad",
+      "sha256": "abd3ed0726dc39593bef4c0e00cc320eccc18c238221a406dedd812be52e551d",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "swrad_zero_cld",
+        "swrad_prep",
+        "swrad_post"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_taumol.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_taumol.cu",
+      "stem": "phys_rrtm_sw_taumol",
+      "sha256": "9eccb11b0cce8b9763790296fafd05cf5fab43feeec635006b3f6013f2348d40",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_sw_taumol"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_taumol16.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_taumol16.cu",
+      "stem": "phys_rrtm_sw_taumol16",
+      "sha256": "49518225ab939a5b6af1458267a222cdeb88b053865f66781331c7f9e9ea5a24",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_sw_taumol16"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_taumol17.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_taumol17.cu",
+      "stem": "phys_rrtm_sw_taumol17",
+      "sha256": "2616a22e342a83c0c400f3dacb359be795a4a9463fb3e15432bcda86041e247d",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_sw_taumol17"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_taumol18.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_taumol18.cu",
+      "stem": "phys_rrtm_sw_taumol18",
+      "sha256": "85d6ad268efff01c9eb65959d10e76629699f97ec10afa29312b4154f38e0d90",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_sw_taumol18"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_taumol19.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_taumol19.cu",
+      "stem": "phys_rrtm_sw_taumol19",
+      "sha256": "5ae6650df335e71a8c78925184f142b4d6392e7ebdb916df1e723d6e51eb6ee2",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_sw_taumol19"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_taumol20.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_taumol20.cu",
+      "stem": "phys_rrtm_sw_taumol20",
+      "sha256": "928faf8c0778396d974a05ba6d8ac91d83417e90674d163c2cec7205357e0083",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_sw_taumol20"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_taumol21.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_taumol21.cu",
+      "stem": "phys_rrtm_sw_taumol21",
+      "sha256": "1df08b0ad6c8f78996fad06625738bf2d5434006bb6e535a8ff85d25a20d07b4",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_sw_taumol21"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_taumol22.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_taumol22.cu",
+      "stem": "phys_rrtm_sw_taumol22",
+      "sha256": "f1dbd8e87bc659b77a1717112dfb49abcceae859097907a7b485526839fa37b6",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_sw_taumol22"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_taumol23.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_taumol23.cu",
+      "stem": "phys_rrtm_sw_taumol23",
+      "sha256": "f33a304c277d1bd26b44765a6c1e0f55af67f02e08067b82ca98194585949de3",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_sw_taumol23"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_taumol24.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_taumol24.cu",
+      "stem": "phys_rrtm_sw_taumol24",
+      "sha256": "323dcd4b36c2f266e4a6efe17b51a0b4615be7994d2731d22941b0e87bd178d7",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "phys_rrtm_sw_taumol24"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_taumol25.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_taumol25.cu",
+      "stem": "phys_rrtm_sw_taumol25",
+      "sha256": "804006c75ebe52769749fc111b7f6471e70e2955682ee4aea5e8f1701c0eac1c",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_sw_taumol25"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_taumol26.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_taumol26.cu",
+      "stem": "phys_rrtm_sw_taumol26",
+      "sha256": "c1e30c2178e73e4764fb80aa27b9f8f17925c0f839b212c384ef86f40940ff06",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_sw_taumol26"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_taumol27.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_taumol27.cu",
+      "stem": "phys_rrtm_sw_taumol27",
+      "sha256": "fea7c97c26c6606156fcc2b81160d92282d3fbca563c921147a7c85c668e9bda",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_sw_taumol27"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_taumol28.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_taumol28.cu",
+      "stem": "phys_rrtm_sw_taumol28",
+      "sha256": "8d008892450d320480759ae71cc3260655bc34ed2b740365b0d58255396917b8",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_sw_taumol28"
+      ]
+    },
+    {
+      "cu": "phys_rrtm_sw_taumol29.cu",
+      "source_label": "namgpu/kernels/phys_rrtm_sw_taumol29.cu",
+      "stem": "phys_rrtm_sw_taumol29",
+      "sha256": "41cfa1d9aaf940f0abe38251e2b8e6bf661ed85253c1dc587bbda31628ea395b",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_sw_taumol29"
+      ]
+    },
+    {
+      "cu": "rrtm_sw_kmin_windows.cu",
+      "source_label": "namgpu/kernels/rrtm_sw_kmin_windows.cu",
+      "stem": "rrtm_sw_kmin_windows",
+      "sha256": "471555e079ad9d47027e555ab98453883ce6573a1865c5353efd9cd0e1e856b9",
+      "includes": {},
+      "cast_notes": [],
+      "ok": true,
+      "err": "",
+      "kernels": [
+        "rrtm_sw_kmin_win",
+        "rrtm_sw_kmin_cols"
+      ]
+    }
+  ],
+  "nvrtc_compiled_ok": 124,
+  "nvrtc_total": 124,
+  "nvrtc_failed": []
+}

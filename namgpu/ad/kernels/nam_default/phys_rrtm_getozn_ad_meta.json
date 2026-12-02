@@ -1,0 +1,103 @@
+{
+  "source": "phys_rrtm_getozn.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_rrtm_getozn",
+      "tl_name": "phys_rrtm_getozn_tl",
+      "ad_name": "phys_rrtm_getozn_ad",
+      "args": [
+        {
+          "name": "prslk",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "xlat",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "o3r",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "pkstr",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "o3mmr",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nlev",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jmr",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "loz",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "k1oz",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "k2oz",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "facoz",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "blte",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "dlte",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ivflip",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 1
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_getozn.cu",
+  "orig_source_sha256": "84838eb4de026a62863b8b039da043752d1fa2f572c5e3ef73d31257164c9160",
+  "included_sha256": {},
+  "cast_notes": []
+}

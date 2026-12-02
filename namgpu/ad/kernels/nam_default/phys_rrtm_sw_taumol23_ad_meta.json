@@ -1,0 +1,184 @@
+{
+  "source": "phys_rrtm_sw_taumol23.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "rrtm_sw_taumol23",
+      "tl_name": "rrtm_sw_taumol23_tl",
+      "ad_name": "rrtm_sw_taumol23_ad",
+      "args": [
+        {
+          "name": "colamt",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "colmol",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "fac00",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "fac01",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "fac10",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "fac11",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "jp",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "jt",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "jt1",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "laytrop",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "laytrop_min",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "forfac",
+          "type": "float",
+          "role": "in",
+          "array_id": 6
+        },
+        {
+          "name": "forfrac",
+          "type": "float",
+          "role": "in",
+          "array_id": 7
+        },
+        {
+          "name": "indfor",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "selffac",
+          "type": "float",
+          "role": "in",
+          "array_id": 8
+        },
+        {
+          "name": "selffrac",
+          "type": "float",
+          "role": "in",
+          "array_id": 9
+        },
+        {
+          "name": "indself",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "absa",
+          "type": "float",
+          "role": "in",
+          "array_id": 10
+        },
+        {
+          "name": "forref",
+          "type": "float",
+          "role": "in",
+          "array_id": 11
+        },
+        {
+          "name": "selfref",
+          "type": "float",
+          "role": "in",
+          "array_id": 12
+        },
+        {
+          "name": "rayl",
+          "type": "float",
+          "role": "in",
+          "array_id": 13
+        },
+        {
+          "name": "taug",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "taur",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "nlay",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "maxgas",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "col0",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ncol",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "tiles_per_row",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 2
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_sw_taumol23.cu",
+  "orig_source_sha256": "f33a304c277d1bd26b44765a6c1e0f55af67f02e08067b82ca98194585949de3",
+  "included_sha256": {},
+  "cast_notes": []
+}

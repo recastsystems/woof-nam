@@ -15,6 +15,7 @@ from __future__ import annotations
 import numpy as np
 
 from namgpu import kernels, slab
+from namgpu.dynamics.boundary_launch import launch_shape
 
 UNIT = "dyn_adv1_bndry_t"
 KERNEL = "dyn_adv1_bndry_t"
@@ -53,9 +54,9 @@ def run(ctx):
 
     rdxh = _device_vector(ctx, "rdxh", 1.0 / np.asarray(g.dxh, dtype=np.float64))
     kern = kernels.get(UNIT, KERNEL)
-    grid = kernels.grid_2d(im, jm, lm)
+    grid, block = launch_shape(ctx, lnsad)
     with ctx.stream:
-        kern(grid, kernels.BLOCK_2D, (
+        kern(grid, block, (
             np.int32(im), np.int32(jm), np.int32(lm),
             np.int32(lnsad),
             np.float32(ctx.dt),

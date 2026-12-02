@@ -4,7 +4,7 @@
  "default": "conus12",
  "domains": {
   "conus12": {
-   "title": "NAM 12 km CONUS parent (954 x 835 x 60)",
+   "title": "NAM 12 km parent, North America (954 x 835 x 60)",
    "configfile": "nam_configfile",
    "sources": [
     "native",
@@ -23,7 +23,7 @@
    "managed_init": false
   },
   "conus12-rrtmgp": {
-   "title": "NAM 12 km CONUS parent (954 x 835 x 60) with RTE+RRTMGP radiation (shortwave/longwave rrtmgp) in place of the GFS-package RRTM",
+   "title": "NAM 12 km parent, North America (954 x 835 x 60) with RTE+RRTMGP radiation (shortwave/longwave rrtmgp) in place of the GFS-package RRTM",
    "configfile": "nam_configfile_rrtmgp",
    "sources": [
     "native",
@@ -80,7 +80,7 @@
    "fit_rrtm_rows": 32
   },
   "conus12-suite": {
-   "title": "NAM 12 km CONUS parent of the suite (954 x 835 x 60): conus12 plus the parent hand-off set in its history (woof-nam suite; one card)",
+   "title": "NAM 12 km parent of the suite, North America (954 x 835 x 60): conus12 plus the parent hand-off set in its history (woof-nam suite; one card)",
    "configfile": "nam_configfile_suite12",
    "sources": [
     "native",
@@ -99,7 +99,7 @@
    "managed_init": false
   },
   "conus12-mp28": {
-   "title": "NAM 12 km CONUS parent (954 x 835 x 60), aerosol-aware Thompson (ArWen mp 28) microphysics, species advected",
+   "title": "NAM 12 km parent, North America (954 x 835 x 60), aerosol-aware Thompson (ArWen mp 28) microphysics, species advected",
    "configfile": "nam_configfile_mp28",
    "sources": [
     "native",
@@ -118,7 +118,7 @@
    "managed_init": false
   },
   "conus12-mp8": {
-   "title": "NAM 12 km CONUS parent (954 x 835 x 60), Thompson (ArWen mp 8) microphysics, species advected",
+   "title": "NAM 12 km parent, North America (954 x 835 x 60), Thompson (ArWen mp 8) microphysics, species advected",
    "configfile": "nam_configfile_mp8",
    "sources": [
     "native",
@@ -137,7 +137,7 @@
    "managed_init": false
   },
   "conus12-p3": {
-   "title": "NAM 12 km CONUS parent (954 x 835 x 60), P3 one-category (ArWen mp 50) microphysics, species advected",
+   "title": "NAM 12 km parent, North America (954 x 835 x 60), P3 one-category (ArWen mp 50) microphysics, species advected",
    "configfile": "nam_configfile_p3",
    "sources": [
     "native",

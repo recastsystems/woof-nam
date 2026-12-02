@@ -32,6 +32,7 @@
 // No line of the Fortran is skipped; the OpenMP directives (ENABLE_SMP) are not ported (no effect on state).
 
 #include "nmmb_common.cuh"
+#include "adv_boundary_point.cuh"
 
 extern "C" __global__ void dyn_adv1_bndry_t(
     const int IM, const int JM, const int LM,
@@ -46,8 +47,9 @@ extern "C" __global__ void dyn_adv1_bndry_t(
     float* __restrict__ tct,                // TCT  [LM,JM,IM]    inout (in-place accumulate)
     const int JOFF, const int JMG)          // row slab (nmmb_common.cuh): domain tests on the global row
 {
-    POINT_IJL
-    if (i0 >= IM || j0 >= JM) return;
+    int i0, j0;
+    const int l0 = blockIdx.z;
+    if (!adv_boundary_point(IM, JM, lnsad, i0, j0)) return;
     const int jg = j0 + JOFF;
     if (NMMB_SLAB_EDGE(j0, JM, jg, JMG, 1)) return;   // reads j0-1..j0+1
 

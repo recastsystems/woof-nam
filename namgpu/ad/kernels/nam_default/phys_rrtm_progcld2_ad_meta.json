@@ -1,0 +1,173 @@
+{
+  "source": "phys_rrtm_progcld2.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_rrtm_progcld2_column",
+      "tl_name": "phys_rrtm_progcld2_column_tl",
+      "ad_name": "phys_rrtm_progcld2_column_ad",
+      "args": [
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nlay",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ivflip",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "llyr",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "iovr",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lcrick",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lcnorm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lnoprec",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lsashal",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "cld_fraction",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "plyr",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "plvl",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "tlyr",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "tvly",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "qlyr",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "qstl",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "rhly",
+          "type": "float",
+          "role": "in",
+          "array_id": 6
+        },
+        {
+          "name": "clw",
+          "type": "float",
+          "role": "in",
+          "array_id": 7
+        },
+        {
+          "name": "f_ice",
+          "type": "float",
+          "role": "in",
+          "array_id": 8
+        },
+        {
+          "name": "f_rain",
+          "type": "float",
+          "role": "in",
+          "array_id": 9
+        },
+        {
+          "name": "r_rime",
+          "type": "float",
+          "role": "in",
+          "array_id": 10
+        },
+        {
+          "name": "cldfk1",
+          "type": "float",
+          "role": "in",
+          "array_id": 11
+        },
+        {
+          "name": "xlat",
+          "type": "float",
+          "role": "in",
+          "array_id": 12
+        },
+        {
+          "name": "clouds",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "clds",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "mtop",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "mbot",
+          "type": "int",
+          "role": "passive_ptr"
+        }
+      ],
+      "n_track_slots": 2
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_progcld2.cu",
+  "orig_source_sha256": "4fc6cfc1b742840334f6771db2b511be3e01f9e63d699fb754016b786f416c62",
+  "included_sha256": {},
+  "cast_notes": []
+}

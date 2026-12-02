@@ -1,0 +1,54 @@
+{
+  "fixture": "synthetic NetCDF4, seven hourly frames",
+  "pass": true,
+  "tests": [
+    {
+      "case": "seven frames, different compression, equal raw fill and NaN payloads",
+      "expected_pass": true,
+      "observed_pass": true,
+      "different_elements": 0
+    },
+    {
+      "case": "raw fill, packed, signed zero, NaN payload and scalar bit changes",
+      "expected_pass": false,
+      "observed_pass": false,
+      "different_elements": 5
+    },
+    {
+      "case": "raw encoding metadata changed",
+      "expected_pass": false,
+      "observed_pass": false,
+      "different_elements": 0
+    },
+    {
+      "case": "missing and unexpected field",
+      "expected_pass": false,
+      "observed_pass": false,
+      "different_elements": 0
+    },
+    {
+      "case": "missing candidate frame",
+      "expected_pass": false,
+      "observed_pass": false,
+      "different_elements": 0
+    },
+    {
+      "case": "same missing hour on both runs",
+      "expected_pass": false,
+      "observed_pass": false,
+      "different_elements": 0
+    },
+    {
+      "case": "unexpected additional hour",
+      "expected_pass": false,
+      "observed_pass": false,
+      "different_elements": 0
+    },
+    {
+      "case": "frame filename disagrees with contained timestamp",
+      "expected_pass": false,
+      "observed_pass": false,
+      "different_elements": 1
+    }
+  ]
+}

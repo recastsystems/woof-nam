@@ -1,0 +1,6 @@
+# The sdist also carries the release notes and the documents the README links to (docs/, its images included).
+# tools/sdist_check.py fails a built sdist that lacks them; the public CI job and the publish workflow run it.
+# The wheel carries the package only: no code reads docs/, and the README travels in its metadata.
+include CHANGELOG.md CONTRACT.md
+graft docs
+global-exclude *.py[cod]

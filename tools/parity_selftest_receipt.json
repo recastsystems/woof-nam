@@ -1,0 +1,50 @@
+{
+  "synthetic_comparator_tests": [
+    {
+      "case": "equal logical values across C and Fortran memory order",
+      "expected_exit": 0,
+      "observed_exit": 0
+    },
+    {
+      "case": "two finite differences",
+      "expected_exit": 1,
+      "observed_exit": 1
+    },
+    {
+      "case": "NaN and infinity",
+      "expected_exit": 1,
+      "observed_exit": 1
+    },
+    {
+      "case": "signed zero mismatch",
+      "expected_exit": 1,
+      "observed_exit": 1
+    },
+    {
+      "case": "shape mismatch",
+      "expected_exit": 1,
+      "observed_exit": 1
+    },
+    {
+      "case": "dtype mismatch",
+      "expected_exit": 1,
+      "observed_exit": 1
+    },
+    {
+      "case": "one-sided missing pressure field",
+      "expected_exit": 1,
+      "observed_exit": 1
+    },
+    {
+      "case": "PD available on both endpoints",
+      "expected_exit": 0,
+      "observed_exit": 0
+    },
+    {
+      "case": "composite-only output lacks native REFL",
+      "expected_exit": 1,
+      "observed_exit": 1
+    }
+  ],
+  "pass": true
+}

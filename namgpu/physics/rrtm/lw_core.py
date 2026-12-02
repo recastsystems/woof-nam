@@ -32,6 +32,9 @@ tautot = taug + tauaer(ngb) is formed in place in taug. Before: 18 such arrays p
 pair, the canonical pair, the reversed rtrnmr pair), 1.56 GB at 333 x 8 columns, 4.7 GB at 954 x 8.
 Every band writes every element of its planes on every call (checked: NAMGPU_LW_FILLCHECK=1 NaN-fills the
 pair before the bands and counts NaN after), so what the pair held before the bands is never read.
+NAMGPU_FAST_KERNELS=1 (experimental, off by default) hands bands 3 and 5, which write g-first already, their
+planes of the pair as their outputs, so their own zeroed arrays and the copies into the pair are skipped (not
+while namgpu.ad records a step: a recorded step keeps the outputs and copies it records).
 
 Called by phys-rrtm-lw-lwrad.run for one row chunk that covers the whole (chunk) domain:
   seam(ctx, s, nlay, nlp1, jc, im) -> t  (the dict lwrad_post reads)
@@ -163,8 +166,14 @@ def _bands(ctx, sin, sc, wx, taug, fracs, nlay, jc, im):
     lw.update(LW_LAYTROP=sc["laytrop"], LW_COLAMT=colamt6, LW_COLDRY=sin["coldry"],
               LW_RFRATE=cp.ascontiguousarray(sc["rfrate"][:, 0]))
     p = _proxy(ctx, lw, lm=nlay - 1)
+    # Bands 3 and 5 already index their outputs in contiguous g-first order.
+    from namgpu import kernels
+    direct_planes = kernels.fast_kernels() and kernels.LAUNCH_HOOK is None
+    if direct_planes:
+        p.st.fields["LW_TAUG_B3"], p.st.fields["LW_FRACS_B3"] = planes(3)
     io = b03.run(p)
-    put(3, io["LW_TAUG_B3"], io["LW_FRACS_B3"])
+    if not direct_planes:
+        put(3, io["LW_TAUG_B3"], io["LW_FRACS_B3"])
     # band 4: tables keyed (setcoef in/out)
     b04.run(ctx, out_gfirst=pair)
     # band 5: ctx.st lowercase, colamt = (h2o, co2, o3), rfrate = (r11, r12, r61, r62), wx_ccl4 = wx(k,1)
@@ -172,8 +181,11 @@ def _bands(ctx, sin, sc, wx, taug, fracs, nlay, jc, im):
     p = _proxy(ctx, dict(lay, laytrop=sc["laytrop"], colamt=cp.ascontiguousarray(colamt6[:3]),
                          rfrate=cp.ascontiguousarray(cp.stack([rf[0, 0], rf[1, 0], rf[0, 5], rf[1, 5]])),
                          wx_ccl4=cp.ascontiguousarray(wx[0])), lm=nlay)
+    if direct_planes:
+        p.st.fields["taug_b05"], p.st.fields["fracs_b05"] = planes(5)
     tg, fr = b05.run(p)
-    put(5, tg, fr)
+    if not direct_planes:
+        put(5, tg, fr)
     # band 6: tables keyed (taumol_in), into its planes
     b06.run(ctx, stream=ctx.stream)
     # band 7: [ncol, nlay] column-major inputs; rfrate(k, 2, side) as [ncol, nlay, 2]

@@ -1,0 +1,195 @@
+{
+  "source": "phys_rrtm_lw_taugb06.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_rrtm_lw_taugb06",
+      "tl_name": "phys_rrtm_lw_taugb06_tl",
+      "ad_name": "phys_rrtm_lw_taugb06_ad",
+      "args": [
+        {
+          "name": "nlay",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ncol",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "laytrop",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "jp",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "jt",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "jt1",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "indself",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "indfor",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "indminor",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "coldry",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "colamt",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "wx",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "selffac",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "selffrac",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "forfac",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "forfrac",
+          "type": "float",
+          "role": "in",
+          "array_id": 6
+        },
+        {
+          "name": "minorfrac",
+          "type": "float",
+          "role": "in",
+          "array_id": 7
+        },
+        {
+          "name": "fac00",
+          "type": "float",
+          "role": "in",
+          "array_id": 8
+        },
+        {
+          "name": "fac01",
+          "type": "float",
+          "role": "in",
+          "array_id": 9
+        },
+        {
+          "name": "fac10",
+          "type": "float",
+          "role": "in",
+          "array_id": 10
+        },
+        {
+          "name": "fac11",
+          "type": "float",
+          "role": "in",
+          "array_id": 11
+        },
+        {
+          "name": "chi_co2",
+          "type": "float",
+          "role": "in",
+          "array_id": 12
+        },
+        {
+          "name": "absa",
+          "type": "float",
+          "role": "in",
+          "array_id": 13
+        },
+        {
+          "name": "selfref",
+          "type": "float",
+          "role": "in",
+          "array_id": 14
+        },
+        {
+          "name": "forref",
+          "type": "float",
+          "role": "in",
+          "array_id": 15
+        },
+        {
+          "name": "ka_mco2",
+          "type": "float",
+          "role": "in",
+          "array_id": 16
+        },
+        {
+          "name": "fracrefa",
+          "type": "float",
+          "role": "in",
+          "array_id": 17
+        },
+        {
+          "name": "cfc11adj",
+          "type": "float",
+          "role": "in",
+          "array_id": 18
+        },
+        {
+          "name": "cfc12",
+          "type": "float",
+          "role": "in",
+          "array_id": 19
+        },
+        {
+          "name": "taug6",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "fracs6",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        }
+      ],
+      "n_track_slots": 2
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_lw_taugb06.cu",
+  "orig_source_sha256": "d37ea781d0b858c3b2923de141e32d1ca3c97ba5a59cc49c0c2502236860ea26",
+  "included_sha256": {},
+  "cast_notes": []
+}

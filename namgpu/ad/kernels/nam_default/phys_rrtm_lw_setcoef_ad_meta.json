@@ -1,0 +1,230 @@
+{
+  "source": "phys_rrtm_lw_setcoef.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "rrtm_lw_setcoef",
+      "tl_name": "rrtm_lw_setcoef_tl",
+      "ad_name": "rrtm_lw_setcoef_ad",
+      "args": [
+        {
+          "name": "pavel",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "tavel",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "tz",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "stemp",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "h2ovmr",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "colamt",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "coldry",
+          "type": "float",
+          "role": "in",
+          "array_id": 6
+        },
+        {
+          "name": "colbrd",
+          "type": "float",
+          "role": "in",
+          "array_id": 7
+        },
+        {
+          "name": "totplnk",
+          "type": "float",
+          "role": "in",
+          "array_id": 8
+        },
+        {
+          "name": "delwave",
+          "type": "float",
+          "role": "in",
+          "array_id": 9
+        },
+        {
+          "name": "preflog",
+          "type": "float",
+          "role": "in",
+          "array_id": 10
+        },
+        {
+          "name": "tref",
+          "type": "float",
+          "role": "in",
+          "array_id": 11
+        },
+        {
+          "name": "chi_mls",
+          "type": "float",
+          "role": "in",
+          "array_id": 12
+        },
+        {
+          "name": "nlay",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "laytrop",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "pklay",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "pklev",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "jp",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "jt",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "jt1",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "rfrate",
+          "type": "float",
+          "role": "out",
+          "track_slot": 2
+        },
+        {
+          "name": "fac00",
+          "type": "float",
+          "role": "out",
+          "track_slot": 3
+        },
+        {
+          "name": "fac01",
+          "type": "float",
+          "role": "out",
+          "track_slot": 4
+        },
+        {
+          "name": "fac10",
+          "type": "float",
+          "role": "out",
+          "track_slot": 5
+        },
+        {
+          "name": "fac11",
+          "type": "float",
+          "role": "out",
+          "track_slot": 6
+        },
+        {
+          "name": "selffac",
+          "type": "float",
+          "role": "out",
+          "track_slot": 7
+        },
+        {
+          "name": "selffrac",
+          "type": "float",
+          "role": "out",
+          "track_slot": 8
+        },
+        {
+          "name": "indself",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "forfac",
+          "type": "float",
+          "role": "out",
+          "track_slot": 9
+        },
+        {
+          "name": "forfrac",
+          "type": "float",
+          "role": "out",
+          "track_slot": 10
+        },
+        {
+          "name": "indfor",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "minorfrac",
+          "type": "float",
+          "role": "out",
+          "track_slot": 11
+        },
+        {
+          "name": "scaleminor",
+          "type": "float",
+          "role": "out",
+          "track_slot": 12
+        },
+        {
+          "name": "scaleminorn2",
+          "type": "float",
+          "role": "out",
+          "track_slot": 13
+        },
+        {
+          "name": "indminor",
+          "type": "int",
+          "role": "passive_ptr"
+        }
+      ],
+      "n_track_slots": 14
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_lw_setcoef.cu",
+  "orig_source_sha256": "db0350da90f7375ac2c9779fa89f395b9c2bce54179013b0c677106d3e44ae4a",
+  "included_sha256": {},
+  "cast_notes": []
+}

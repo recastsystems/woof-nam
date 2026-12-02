@@ -1,0 +1,302 @@
+{
+  "source": "phys_jsfc_jsfc.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_jsfc_jsfc_pre",
+      "tl_name": "phys_jsfc_jsfc_pre_tl",
+      "ad_name": "phys_jsfc_jsfc_pre_ad",
+      "args": [
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "LM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ntsd",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lim",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "EPSQ2",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "HT",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "TSK",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "XLAND",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "DZ",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "PHMID",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "PHINT",
+          "type": "float",
+          "role": "in",
+          "array_id": 6
+        },
+        {
+          "name": "TH",
+          "type": "float",
+          "role": "in",
+          "array_id": 7
+        },
+        {
+          "name": "T",
+          "type": "float",
+          "role": "in",
+          "array_id": 8
+        },
+        {
+          "name": "Q",
+          "type": "float",
+          "role": "in",
+          "array_id": 9
+        },
+        {
+          "name": "QC",
+          "type": "float",
+          "role": "in",
+          "array_id": 10
+        },
+        {
+          "name": "U",
+          "type": "float",
+          "role": "in",
+          "array_id": 11
+        },
+        {
+          "name": "V",
+          "type": "float",
+          "role": "in",
+          "array_id": 12
+        },
+        {
+          "name": "Q2",
+          "type": "float",
+          "role": "in",
+          "array_id": 13
+        },
+        {
+          "name": "THZ0",
+          "type": "float",
+          "role": "in",
+          "array_id": 14
+        },
+        {
+          "name": "USTAR",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "PBLH",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "CT",
+          "type": "float",
+          "role": "out",
+          "track_slot": 2
+        },
+        {
+          "name": "SEAMASK",
+          "type": "float",
+          "role": "out",
+          "track_slot": 3
+        },
+        {
+          "name": "THSK",
+          "type": "float",
+          "role": "out",
+          "track_slot": 4
+        },
+        {
+          "name": "PSFC_S",
+          "type": "float",
+          "role": "out",
+          "track_slot": 5
+        },
+        {
+          "name": "TZ0",
+          "type": "float",
+          "role": "out",
+          "track_slot": 6
+        },
+        {
+          "name": "ZSL",
+          "type": "float",
+          "role": "out",
+          "track_slot": 7
+        },
+        {
+          "name": "ULOW",
+          "type": "float",
+          "role": "out",
+          "track_slot": 8
+        },
+        {
+          "name": "VLOW",
+          "type": "float",
+          "role": "out",
+          "track_slot": 9
+        },
+        {
+          "name": "TLOW",
+          "type": "float",
+          "role": "out",
+          "track_slot": 10
+        },
+        {
+          "name": "THLOW",
+          "type": "float",
+          "role": "out",
+          "track_slot": 11
+        },
+        {
+          "name": "THELOW",
+          "type": "float",
+          "role": "out",
+          "track_slot": 12
+        },
+        {
+          "name": "QLOW",
+          "type": "float",
+          "role": "out",
+          "track_slot": 13
+        },
+        {
+          "name": "CWMLOW",
+          "type": "float",
+          "role": "out",
+          "track_slot": 14
+        },
+        {
+          "name": "PLOW",
+          "type": "float",
+          "role": "out",
+          "track_slot": 15
+        }
+      ],
+      "n_track_slots": 16
+    },
+    {
+      "name": "phys_jsfc_jsfc_post",
+      "tl_name": "phys_jsfc_jsfc_post_tl",
+      "ad_name": "phys_jsfc_jsfc_post_ad",
+      "args": [
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lim",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "PSFC_S",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "TSHLTR",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "TH10",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "QSHLTR",
+          "type": "float",
+          "role": "inout",
+          "array_id": 3,
+          "track_slot": 0
+        },
+        {
+          "name": "Q10",
+          "type": "float",
+          "role": "inout",
+          "array_id": 4,
+          "track_slot": 1
+        },
+        {
+          "name": "TH2X",
+          "type": "float",
+          "role": "out",
+          "track_slot": 2
+        },
+        {
+          "name": "T2",
+          "type": "float",
+          "role": "out",
+          "track_slot": 3
+        },
+        {
+          "name": "Q2X",
+          "type": "float",
+          "role": "out",
+          "track_slot": 4
+        }
+      ],
+      "n_track_slots": 5
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_jsfc_jsfc.cu",
+  "orig_source_sha256": "2a615a29d9070019aa9dfef0966f3264d278ff0220eb83b0f8521ad5e9b4a6c7",
+  "included_sha256": {},
+  "cast_notes": []
+}

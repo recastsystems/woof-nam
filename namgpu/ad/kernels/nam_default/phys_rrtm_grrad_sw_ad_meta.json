@@ -1,0 +1,228 @@
+{
+  "source": "phys_rrtm_grrad_sw.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "grrad_sw_sfalb",
+      "tl_name": "grrad_sw_sfalb_tl",
+      "ad_name": "grrad_sw_sfalb_ad",
+      "args": [
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "sfcalb",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "sfalb",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        }
+      ],
+      "n_track_slots": 1
+    },
+    {
+      "name": "grrad_sw_daymask",
+      "tl_name": "grrad_sw_daymask_tl",
+      "ad_name": "grrad_sw_daymask_ad",
+      "args": [
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "coszen",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "day",
+          "type": "int",
+          "role": "passive_ptr"
+        }
+      ],
+      "n_track_slots": 0
+    },
+    {
+      "name": "grrad_sw_scatter",
+      "tl_name": "grrad_sw_scatter_tl",
+      "ad_name": "grrad_sw_scatter_ad",
+      "args": [
+        {
+          "name": "n",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "day",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "csum",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "idxday",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "nday",
+          "type": "int",
+          "role": "passive_ptr"
+        }
+      ],
+      "n_track_slots": 0
+    },
+    {
+      "name": "grrad_sw_htr",
+      "tl_name": "grrad_sw_htr_tl",
+      "ad_name": "grrad_sw_htr_ad",
+      "args": [
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lmk",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "kd",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "day",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "htswc",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "htrsw",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "has_htrswb",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "htswb",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "htrswb",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        }
+      ],
+      "n_track_slots": 2
+    },
+    {
+      "name": "grrad_sw_fluxes",
+      "tl_name": "grrad_sw_fluxes_tl",
+      "ad_name": "grrad_sw_fluxes_ad",
+      "args": [
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "day",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "topflx",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "sfcflx",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "fdncmp",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "topfsw",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "sfcfsw",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "scmpsw",
+          "type": "float",
+          "role": "out",
+          "track_slot": 2
+        }
+      ],
+      "n_track_slots": 3
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_grrad_sw.cu",
+  "orig_source_sha256": "a71d1d206d18f3be25c942b47b7d0315801dc03d5badfcc45e6d7bf45e7b39e1",
+  "included_sha256": {},
+  "cast_notes": []
+}

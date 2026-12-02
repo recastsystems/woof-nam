@@ -23,13 +23,103 @@ OPTIONS = ("-std=c++17", "--fmad=true", f"-I{HERE}")
 
 @lru_cache(maxsize=None)
 def module(unit: str):
+    check_compiler()
     import cupy as cp
     src = (HERE / f"{unit}.cu").read_text()
     return cp.RawModule(code=src, options=OPTIONS, name_expressions=None)
 
 
+#: One optional launch hook, None in every forecast. namgpu.ad fills it while it records a step:
+#: ``LAUNCH_HOOK(unit, kernel, function, kind)`` returns the callable to launch ("raw" kernels here,
+#: "elementwise" for phys_fer_driver's one). With the slot empty, get() returns CuPy's own kernel object.
+LAUNCH_HOOK = None
+
+
+#: The one opt-in switch of the experimental fast-kernel paths (boundary launch, dyn-vsound's 60-level kernel,
+#: the short-wave transpose and per-band spcvrtc, the long-wave direct planes). Every path reads it through
+#: fast_kernels() below.
+FAST_KERNELS_ENV = "NAMGPU_FAST_KERNELS"
+
+
+def fast_kernels() -> bool:
+    """NAMGPU_FAST_KERNELS=1: experimental faster kernels and layouts, off by default.
+
+    Each user keeps its old code as the default branch and gives the same words with the switch on (the fold
+    records' identity nests). Callers also keep the old branch while namgpu.ad records (LAUNCH_HOOK set), so
+    the adjoint never meets a kernel it has no rule for. Only exactly "1" (surrounding spaces ignored) turns
+    it on."""
+    import os
+    return os.environ.get(FAST_KERNELS_ENV, "").strip() == "1"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The compiler and card pair a forecast is refused on (on by default). THE BREAKAGE: on a compute capability 10.0
+# card (sm_100), NVRTC 13.0.88 builds the forecast's kernels so that the 12 km CONUS case (954 x 835 x 60,
+# 2025-03-14 12Z) goes wrong at its first forward filter step: the short-wave heating rate peaks at twice the other
+# compiler's and the turbulence stage leaves temperatures of -18,951 K to 3,969 K, against 190 K to 301 K under
+# NVRTC 13.5.37; the uninstrumented run had 793,016 non-finite columns at hour 0. Under NVRTC 13.5.37 the same case
+# ran its 864 steps with a finite end state. Measured on sm_100 only; the whole 10.x family is refused below 13.5,
+# since every 10.x card takes the same compiler back end and no 13.1-13.4 run exists. Cards of other compute
+# capabilities are not affected (12.0 and 8.9 run the released bytes under 13.5.37; nothing older has been read).
+REFUSED_NVRTC_BELOW = {10: (13, 5)}
+
+
+def compiler_refusal(compute_capability, nvrtc_version) -> str | None:
+    """The one-line reason this card and NVRTC pair is refused, or None when it runs.
+
+    ``compute_capability`` as CuPy or nvidia-smi gives it ("100" or "10.0" for 10.0); ``nvrtc_version`` as
+    ``cupy.cuda.nvrtc.getVersion()`` gives it, (major, minor)."""
+    cc = int(str(compute_capability).replace(".", ""))
+    major = cc // 10
+    floor = REFUSED_NVRTC_BELOW.get(major)
+    nv = tuple(int(x) for x in tuple(nvrtc_version)[:2])
+    if floor is None or nv >= floor:
+        return None
+    return (f"NVRTC {nv[0]}.{nv[1]} on a compute capability {major}.{cc % 10} card (sm_{cc}): this compiler builds "
+            f"the forecast's kernels wrong on this card generation (the 12 km parent run over North America left temperatures of "
+            f"-18,951 K in the turbulence stage at its first filter step; under NVRTC {floor[0]}.{floor[1]} the same "
+            f"case ran its 6 hours with a finite end state). Install NVRTC {floor[0]}.{floor[1]} or newer "
+            f"(pip install 'nvidia-cuda-nvrtc>={floor[0]}.{floor[1]}') and run again")
+
+
+def card_pair(index: str | None = None) -> tuple[str, tuple]:
+    """(compute capability, NVRTC version) of the visible card, read without a CUDA context (nvidia-smi and NVRTC's
+    own version call), so a door can refuse before it asks for the card."""
+    import os
+    import subprocess
+
+    from cupy.cuda import nvrtc
+    idx = index or (os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",")[0].strip() or "0")
+    try:
+        cc = subprocess.run(["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader", "-i", idx],
+                            capture_output=True, text=True, timeout=20).stdout.strip().splitlines()
+    except (OSError, subprocess.SubprocessError):
+        cc = []
+    cc = cc[0].strip().replace(".", "") if cc else ""
+    return (cc if cc.isdigit() else ""), tuple(nvrtc.getVersion())
+
+
+_COMPILER_CHECKED = False
+
+
+def check_compiler(index: str | None = None) -> None:
+    """Refuse (SystemExit, one line) on a card and NVRTC pair in REFUSED_NVRTC_BELOW; checked once a process."""
+    global _COMPILER_CHECKED
+    if _COMPILER_CHECKED:
+        return
+    cc, nv = card_pair(index)
+    if cc:
+        why = compiler_refusal(cc, nv)
+        if why:
+            raise SystemExit(f"woof-nam: refused: {why}")
+    _COMPILER_CHECKED = True
+
+
 def get(unit: str, kernel: str):
-    return module(unit).get_function(kernel)
+    fn = module(unit).get_function(kernel)
+    if LAUNCH_HOOK is None:
+        return fn
+    return LAUNCH_HOOK(unit, kernel, fn, "raw")
 
 
 def compile_all() -> dict[str, str]:

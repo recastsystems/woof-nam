@@ -1,0 +1,381 @@
+{
+  "source": "phys_jsfc_sfcdif.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_jsfc_sfcdif_column",
+      "tl_name": "phys_jsfc_sfcdif_column_tl",
+      "ad_name": "phys_jsfc_sfcdif_column_ad",
+      "args": [
+        {
+          "name": "seamask",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "ths",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "psfc",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "tz0",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "zsl",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "pblh",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "wetm",
+          "type": "float",
+          "role": "in",
+          "array_id": 6
+        },
+        {
+          "name": "z0base",
+          "type": "float",
+          "role": "in",
+          "array_id": 7
+        },
+        {
+          "name": "ulow",
+          "type": "float",
+          "role": "in",
+          "array_id": 8
+        },
+        {
+          "name": "vlow",
+          "type": "float",
+          "role": "in",
+          "array_id": 9
+        },
+        {
+          "name": "tlow",
+          "type": "float",
+          "role": "in",
+          "array_id": 10
+        },
+        {
+          "name": "thlow",
+          "type": "float",
+          "role": "in",
+          "array_id": 11
+        },
+        {
+          "name": "thelow",
+          "type": "float",
+          "role": "in",
+          "array_id": 12
+        },
+        {
+          "name": "qlow",
+          "type": "float",
+          "role": "in",
+          "array_id": 13
+        },
+        {
+          "name": "cwmlow",
+          "type": "float",
+          "role": "in",
+          "array_id": 14
+        },
+        {
+          "name": "plow",
+          "type": "float",
+          "role": "in",
+          "array_id": 15
+        },
+        {
+          "name": "qs",
+          "type": "float",
+          "role": "inout",
+          "array_id": 16,
+          "track_slot": 0
+        },
+        {
+          "name": "uz0",
+          "type": "float",
+          "role": "inout",
+          "array_id": 17,
+          "track_slot": 1
+        },
+        {
+          "name": "vz0",
+          "type": "float",
+          "role": "inout",
+          "array_id": 18,
+          "track_slot": 2
+        },
+        {
+          "name": "thz0",
+          "type": "float",
+          "role": "inout",
+          "array_id": 19,
+          "track_slot": 3
+        },
+        {
+          "name": "qz0",
+          "type": "float",
+          "role": "inout",
+          "array_id": 20,
+          "track_slot": 4
+        },
+        {
+          "name": "ustar",
+          "type": "float",
+          "role": "inout",
+          "array_id": 21,
+          "track_slot": 5
+        },
+        {
+          "name": "z0",
+          "type": "float",
+          "role": "inout",
+          "array_id": 22,
+          "track_slot": 6
+        },
+        {
+          "name": "akms",
+          "type": "float",
+          "role": "inout",
+          "array_id": 23,
+          "track_slot": 7
+        },
+        {
+          "name": "akhs",
+          "type": "float",
+          "role": "inout",
+          "array_id": 24,
+          "track_slot": 8
+        },
+        {
+          "name": "ct",
+          "type": "float",
+          "role": "out",
+          "track_slot": 9
+        },
+        {
+          "name": "rlmo",
+          "type": "float",
+          "role": "out",
+          "track_slot": 10
+        },
+        {
+          "name": "rib",
+          "type": "float",
+          "role": "out",
+          "track_slot": 11
+        },
+        {
+          "name": "chs",
+          "type": "float",
+          "role": "out",
+          "track_slot": 12
+        },
+        {
+          "name": "chs2",
+          "type": "float",
+          "role": "out",
+          "track_slot": 13
+        },
+        {
+          "name": "cqs2",
+          "type": "float",
+          "role": "out",
+          "track_slot": 14
+        },
+        {
+          "name": "hfx",
+          "type": "float",
+          "role": "out",
+          "track_slot": 15
+        },
+        {
+          "name": "qfx",
+          "type": "float",
+          "role": "out",
+          "track_slot": 16
+        },
+        {
+          "name": "flx_lh",
+          "type": "float",
+          "role": "out",
+          "track_slot": 17
+        },
+        {
+          "name": "flhc",
+          "type": "float",
+          "role": "out",
+          "track_slot": 18
+        },
+        {
+          "name": "flqc",
+          "type": "float",
+          "role": "out",
+          "track_slot": 19
+        },
+        {
+          "name": "qgh",
+          "type": "float",
+          "role": "out",
+          "track_slot": 20
+        },
+        {
+          "name": "cpm",
+          "type": "float",
+          "role": "out",
+          "track_slot": 21
+        },
+        {
+          "name": "u10",
+          "type": "float",
+          "role": "out",
+          "track_slot": 22
+        },
+        {
+          "name": "v10",
+          "type": "float",
+          "role": "out",
+          "track_slot": 23
+        },
+        {
+          "name": "th02",
+          "type": "float",
+          "role": "out",
+          "track_slot": 24
+        },
+        {
+          "name": "th10",
+          "type": "float",
+          "role": "out",
+          "track_slot": 25
+        },
+        {
+          "name": "q02",
+          "type": "float",
+          "role": "out",
+          "track_slot": 26
+        },
+        {
+          "name": "q10",
+          "type": "float",
+          "role": "out",
+          "track_slot": 27
+        },
+        {
+          "name": "pshltr",
+          "type": "float",
+          "role": "out",
+          "track_slot": 28
+        },
+        {
+          "name": "psim1",
+          "type": "float",
+          "role": "in",
+          "array_id": 25
+        },
+        {
+          "name": "psih1",
+          "type": "float",
+          "role": "in",
+          "array_id": 26
+        },
+        {
+          "name": "psim2",
+          "type": "float",
+          "role": "in",
+          "array_id": 27
+        },
+        {
+          "name": "psih2",
+          "type": "float",
+          "role": "in",
+          "array_id": 28
+        },
+        {
+          "name": "ztmin1",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ztmax1",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ztmin2",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ztmax2",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "dzeta1",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "dzeta2",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "fh01",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "fh02",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ntsd",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lim",
+          "type": "int",
+          "role": "passive_ptr"
+        }
+      ],
+      "n_track_slots": 29
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_jsfc_sfcdif.cu",
+  "orig_source_sha256": "bcc50dae88d28596d9bac4d9dbf84411d3a911806e6c8805fb95951a67f470ac",
+  "included_sha256": {},
+  "cast_notes": []
+}

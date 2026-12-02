@@ -152,7 +152,7 @@ def _history(path: Path, nx: int, ny: int):
 
 def test_products_writes_a_nest_with_the_nest_set(tmp_path, capsys, monkeypatch):
     """0.1.3 refused a nest's history in one line; NOAA's nest files (hiresf) are now written for it. The run picks
-    awphys for the 12 km CONUS parent and a nest set for a nest, and a writer too old for the nest profile (no
+    awphys for the 12 km parent and a nest set for a nest, and a writer too old for the nest profile (no
     two-field U/V messages, no off-domain bitmap) is refused in one line before any hour is read."""
     import os
     import stat
@@ -181,7 +181,7 @@ def test_doctor_is_a_command_and_reads_the_card(card_3060ti, monkeypatch):
     assert top.COMMANDS["doctor"][0] == "namgpu.doctor"
     monkeypatch.setattr(domain, "sm_threads", lambda index=None: 38 * 1536)
     lines = doctor.what_fits({"index": "0", "free_gib": FREE_3060TI})
-    assert lines[0].startswith("12 km CONUS") and ": no," in lines[0], lines
+    assert lines[0].startswith("12 km parent") and ": no," in lines[0], lines
     assert "333 x 333 (woof-nam nest): yes" in lines[2], lines
     n = int(lines[3].split("about ")[1].split(" x ")[0])
     assert n >= 400, lines

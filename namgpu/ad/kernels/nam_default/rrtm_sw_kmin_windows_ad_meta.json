@@ -1,0 +1,141 @@
+{
+  "source": "rrtm_sw_kmin_windows.cu",
+  "scalar_type": "real",
+  "kernels": [
+    {
+      "name": "rrtm_sw_kmin_win",
+      "tl_name": "rrtm_sw_kmin_win_tl",
+      "ad_name": "rrtm_sw_kmin_win_ad",
+      "args": [
+        {
+          "name": "laytrop",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "ndayp",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "csum",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "win_r0",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "win_r1",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "nwin",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ncols",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "kwin",
+          "type": "int",
+          "role": "passive_ptr"
+        }
+      ],
+      "n_track_slots": 0
+    },
+    {
+      "name": "rrtm_sw_kmin_cols",
+      "tl_name": "rrtm_sw_kmin_cols_tl",
+      "ad_name": "rrtm_sw_kmin_cols_ad",
+      "args": [
+        {
+          "name": "laytrop",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "idxday",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "ndayp",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "csum",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "win_r0",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "win_r1",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "row_owner",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "kwin",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ncols",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nlay",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "chk",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "kmin8",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "kminw",
+          "type": "int",
+          "role": "passive_ptr"
+        }
+      ],
+      "n_track_slots": 0
+    }
+  ],
+  "input_file": "namgpu/kernels/rrtm_sw_kmin_windows.cu",
+  "orig_source_sha256": "471555e079ad9d47027e555ab98453883ce6573a1865c5353efd9cd0e1e856b9",
+  "included_sha256": {},
+  "cast_notes": []
+}

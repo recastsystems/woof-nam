@@ -1,0 +1,73 @@
+{
+  "source": "phys_rrtm_coszmn.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_rrtm_coszmn",
+      "tl_name": "phys_rrtm_coszmn_tl",
+      "ad_name": "phys_rrtm_coszmn_ad",
+      "args": [
+        {
+          "name": "glon",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "glat",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "coszen",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "coszdg",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "solhr",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "dtswav",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nrads",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "sol",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 2
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_coszmn.cu",
+  "orig_source_sha256": "24f7e1a5707aa75f64d95973c57a9332b3bfd6fbfdb5afc8f17b26f58e0ca489",
+  "included_sha256": {},
+  "cast_notes": []
+}

@@ -1,0 +1,78 @@
+{
+  "source": "phys_rrtm_sw_taumol.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_rrtm_sw_taumol",
+      "tl_name": "phys_rrtm_sw_taumol_tl",
+      "ad_name": "phys_rrtm_sw_taumol_ad",
+      "args": [
+        {
+          "name": "colamt",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "jp",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "laytrop",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "sf01",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "sf02",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "sf03",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "scalekur",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "sfluxzen",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "nlay",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 1
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_sw_taumol.cu",
+  "orig_source_sha256": "9eccb11b0cce8b9763790296fafd05cf5fab43feeec635006b3f6013f2348d40",
+  "included_sha256": {},
+  "cast_notes": []
+}

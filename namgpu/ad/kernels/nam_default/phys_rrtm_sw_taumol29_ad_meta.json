@@ -1,0 +1,166 @@
+{
+  "source": "phys_rrtm_sw_taumol29.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "rrtm_sw_taumol29",
+      "tl_name": "rrtm_sw_taumol29_tl",
+      "ad_name": "rrtm_sw_taumol29_ad",
+      "args": [
+        {
+          "name": "colmol",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "colamt",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "laytrop",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "fac00",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "fac01",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "fac10",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "fac11",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "selffac",
+          "type": "float",
+          "role": "in",
+          "array_id": 6
+        },
+        {
+          "name": "selffrac",
+          "type": "float",
+          "role": "in",
+          "array_id": 7
+        },
+        {
+          "name": "indself",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "forfac",
+          "type": "float",
+          "role": "in",
+          "array_id": 8
+        },
+        {
+          "name": "forfrac",
+          "type": "float",
+          "role": "in",
+          "array_id": 9
+        },
+        {
+          "name": "indfor",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "id0",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "id1",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "absa",
+          "type": "float",
+          "role": "in",
+          "array_id": 10
+        },
+        {
+          "name": "absb",
+          "type": "float",
+          "role": "in",
+          "array_id": 11
+        },
+        {
+          "name": "selfref",
+          "type": "float",
+          "role": "in",
+          "array_id": 12
+        },
+        {
+          "name": "forref",
+          "type": "float",
+          "role": "in",
+          "array_id": 13
+        },
+        {
+          "name": "absh2o",
+          "type": "float",
+          "role": "in",
+          "array_id": 14
+        },
+        {
+          "name": "absco2",
+          "type": "float",
+          "role": "in",
+          "array_id": 15
+        },
+        {
+          "name": "NLAY",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "taug29",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "taur29",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        }
+      ],
+      "n_track_slots": 2
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_sw_taumol29.cu",
+  "orig_source_sha256": "41cfa1d9aaf940f0abe38251e2b8e6bf661ed85253c1dc587bbda31628ea395b",
+  "included_sha256": {},
+  "cast_notes": []
+}

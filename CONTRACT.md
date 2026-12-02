@@ -354,6 +354,9 @@ What every group must know after physics A first ran on the real 2025-03-14 12Z 
 - phys-rad-driver runs with cwd = the fix dir (ctx.fix_dir, $NAMGPU_FIX_DIR, else <repo>/fix), the
   NMMB run directory where co2historicaldata_YYYY.txt and solarconstant files are opened by bare name.
 - `NAMGPU_NO_LEASE=1` (env-box.sh) makes drv_gpu_lease.gpu_lease a no-op on the dedicated box card.
+- drv_gpu_lease takes a lease only with `WOOF_NAM_BOX=1` and `NAMGPU_LEASE_RUNNER` naming the site's lease
+  command (`RUNNER --cards N --vram-mib M --est S LANE -- COMMAND`); `NAMGPU_LEASE_LOG` names an optional log
+  of start and release lines. The package assumes no runner and no folder of its own.
 - GWD orography source: NAMGPU_GWD_DEM = gmted2010.30sec.int (NOAA fix/orog 20231027,
   raw big-endian int16 43200 x 21600, row 0 north, column 0 at -180; ocean = 0 m, not -9999: declared
   difference from NPS). tools/run_physics_a.py loads it into ctx.tables['gwd_dem'] before init

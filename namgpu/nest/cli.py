@@ -121,7 +121,9 @@ def build_parser() -> argparse.ArgumentParser:
     n.add_argument("--out", type=Path, required=True)
     n.add_argument("--cards", type=int, default=1)
     n.add_argument("--card-list", default=os.environ.get("NAM_CARDS", ""))
-    n.add_argument("--spec-adv", action="store_true", help="NAM's nest value spec_adv true (not yet run in the port)")
+    n.add_argument("--spec-adv", action="store_true", help="NAM's nest value spec_adv true (each "
+                   "hydrometeor species advected on its own): an --ncep-nest row sets it as NCEP ran that nest; "
+                   "any other nest runs false unless this is given")
     n.add_argument("--rrtm-rows", type=int, default=None, help="force NAMGPU_RRTM_ROWS (default: pre-flight picks)")
     n.add_argument("--no-maps", action="store_true")
     n.add_argument("--products", nargs="?", const="auto", default=None, metavar="SET",
@@ -651,6 +653,35 @@ def main(argv=None) -> int:
     done("domain")
     print(f"woof-nam: {name}: {g['im']} x {g['jm']} x {g['lm']}, {g['extent_km']} km, dt {keys['dt']} s, "
           f"{keys['steps_per_hour']:.0f} steps/h, source {source} ({region})", flush=True)
+
+    # geography: every WPS_GEOG dataset this run reads is on disk, or the door stops here, before the card is
+    # asked for and before anything is downloaded, naming all of them and the command that fetches them. A static
+    # file already built needs the terrain only (the forecast reads it for gravity-wave drag). THE BREAKAGE: the
+    # README install staged the terrain alone and the door died in the static build with a traceback naming one
+    # land set, then the next (recast-woof-nam 0.2.2, a fresh account, 26 Nov 2026)
+    _built = static.is_file() and not _static_stale(static)
+    _miss = _sb.missing(datasets=[_sb.TERRAIN] if _built else None)
+    if _miss:
+        msg = "woof-nam nest: refused: " + _sb.missing_message(_miss, _sb.geog_roots())
+        print(msg, file=sys.stderr, flush=True)
+        rec["refused"] = msg
+        rec["geog_missing"] = _miss
+        _write(out, rec, stages, sampler, t_all)
+        return 2
+
+    # compiler: a card and NVRTC pair the kernels are built wrong on is refused here, by name, before the card is asked
+    # for (namgpu.kernels.REFUSED_NVRTC_BELOW: NVRTC 13.0 on a compute capability 10.0 card, 29 Nov 2026)
+    try:
+        from namgpu import kernels as _k
+        _why = _k.compiler_refusal(*_k.card_pair(domain._visible_index()))
+    except Exception:  # noqa: BLE001  (no card or no NVRTC: the pre-flight below says so)
+        _why = None
+    if _why:
+        msg = "woof-nam nest: refused: " + _why
+        print(msg, file=sys.stderr, flush=True)
+        rec["refused"] = msg
+        _write(out, rec, stages, sampler, t_all)
+        return 2
 
     # preflight: every card the run will use (the visible card for one, --card-list or 0..N-1 for several)
     stage("preflight")

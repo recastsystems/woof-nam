@@ -1,0 +1,170 @@
+{
+  "source": "phys_rrtm_dayparts.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_rrtm_dayparts_cosz",
+      "tl_name": "phys_rrtm_dayparts_cosz_tl",
+      "ad_name": "phys_rrtm_dayparts_cosz_ad",
+      "args": [
+        {
+          "name": "xlon",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "sinlat",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "coslat",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "solhr",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "dtswav",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nrads",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "sol",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "coszen",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "coszdg",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "day",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "start",
+          "type": "int",
+          "role": "passive_ptr"
+        }
+      ],
+      "n_track_slots": 2
+    },
+    {
+      "name": "phys_rrtm_dayparts_scatter",
+      "tl_name": "phys_rrtm_dayparts_scatter_tl",
+      "ad_name": "phys_rrtm_dayparts_scatter_ad",
+      "args": [
+        {
+          "name": "start",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "scan",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "day",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "dp_start",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "dp_day",
+          "type": "int",
+          "role": "passive_ptr"
+        }
+      ],
+      "n_track_slots": 0
+    },
+    {
+      "name": "phys_rrtm_dayparts_len",
+      "tl_name": "phys_rrtm_dayparts_len_tl",
+      "ad_name": "phys_rrtm_dayparts_len_ad",
+      "args": [
+        {
+          "name": "dp_start",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "scan",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "n",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "dp_len",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "ndayparts",
+          "type": "int",
+          "role": "passive_ptr"
+        }
+      ],
+      "n_track_slots": 0
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_dayparts.cu",
+  "orig_source_sha256": "f7f9a5c0b7c52867472c2a8cb07dbdb8f0a9291f6feb09a998b979ba9230f553",
+  "included_sha256": {},
+  "cast_notes": []
+}

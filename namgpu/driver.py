@@ -199,6 +199,11 @@ def restart_flag(cfg) -> bool:
     return str(v).strip().lower() in ("true", ".true.", "t", "yes", "1")
 
 
+#: One optional unit runner, None in every forecast. namgpu.ad fills it while it records a step, to record
+#: the radiation unit as one piece: ``UNIT_RUNNER(uid, module, ctx, kwargs)`` runs ``module.run(ctx, **kwargs)``.
+UNIT_RUNNER = None
+
+
 @dataclass
 class Ctx:
     cfg: object
@@ -353,6 +358,12 @@ class Driver:
         for _n in self._last_use.get(pos, ()):
             self.ctx.st.fields.pop(_n, None)
 
+    def _run_unit(self, uid, ctx, kw):
+        mod = self._wrapper(uid)
+        if UNIT_RUNNER is None:
+            return mod.run(ctx, **kw)
+        return UNIT_RUNNER(uid, mod, ctx, kw)
+
     def _wrapper(self, uid):
         if uid not in self._mods:
             self._mods[uid] = importlib.import_module(self.units[uid]["wrapper"])
@@ -499,10 +510,10 @@ class Driver:
                 if _spill and uid in FILTER_SPILL_UNITS:
                     from .steps import drv_dfi_tdfi_driver as _tdfi  # noqa: PLC0415
                     _tdfi.spill_sums(ctx)
-                    self._wrapper(uid).run(ctx, **kw)
+                    self._run_unit(uid, ctx, kw)
                     _tdfi.unspill_sums(ctx)
                 else:
-                    self._wrapper(uid).run(ctx, **kw)
+                    self._run_unit(uid, ctx, kw)
                 if halo.HALO_ALL and multi is not None:
                     halo.exchange_all(ctx)
                 if halo.UNIT_HASH:

@@ -1,5 +1,233 @@
 # Changelog
 
+## 0.3.0
+
+Fixed: the sdist had no docs/ and no CHANGELOG.md (published 0.2.2 too)
+- The README links into docs/ (the adjoint's document, the nest notes, the evidence images), but the sdist carried
+  the package, its tests and the README only, so those links led nowhere in it. MANIFEST.in now ships
+  CHANGELOG.md, CONTRACT.md and docs/, and `license-files` adds LICENSE-UGWP-Apache-2.0.txt, the licence NOTICE
+  names for the UGWP drag kernels. `tools/sdist_check.py` fails a built sdist that lacks CHANGELOG.md,
+  docs/adjoint.md, a licence file or any file its README links to; the public CI job and the publish workflow run
+  it. The wheel carries the package only (no code reads docs/); the README stays its long description.
+- The README's links into docs/ were relative, so on the PyPI page (the wheel carries no docs/) they led
+  nowhere: they now point at the public repository at the release tag (`github.com/recastsystems/woof-nam`,
+  `blob/v0.3.0/...`; images from `raw.githubusercontent.com`), and `tools/sdist_check.py` also fails a README
+  with a relative link or a link to another tag than the sdist's version. The README's layout no longer names
+  `tests/smoke_full.py`, a repository script the sdist does not carry; the package's own check of a machine is
+  `woof-nam doctor`.
+- Help that still described 0.2.x: `woof-nam adjoint-test` said "one physics suite" in the command list (it
+  names the covered suite and the experimental `--suite nam-default`); its `--suite` help now gives the step
+  schedule both suites need (`NAMGPU_CONFIG_SET`), `--case restart` no longer says the covered suite only, and
+  its exit statuses name the refused card or grid (2) and a window out of card memory (3). `woof-nam nest
+  --spec-adv` no longer says "not yet run in the port" (the `--ncep-nest` rows run it, as NCEP did); `woof-nam
+  fetch --source`, `woof-nam run --source` and `woof-nam init --source` name every start source of `woof-nam
+  sources` (aifs, aigfs, gefs, rap, hrrr, rrfs were missing from some); the command list's `nest` line names
+  the 1.5 and 7.6 km rows and every source, and its `fetch` line the sources beyond NOAA's.
+- The README said version 0.2.2 and `gpuwm` 2.9.13 or newer; it now says 0.3.0 and `gpuwm` 3.0.7 or newer, below
+  3.1, as the package pins, and its adjoint section names the experimental `nam-default` suite.
+- The 954 x 835 x 60 model parent is called the 12 km parent (North America) in the README, the CHANGELOG, the
+  domain titles of `parm/domains.json`, the line of `woof-nam doctor` and the help of `woof-nam run`, `woof-nam
+  products` and `woof-nam doctor`: it covers North America. CONUS stays where it names NOAA's 12 km product grid
+  (awphys, grid 218), the CONUS nest, the 4, 5 and 7.6 km CONUS grids, HRRR's grid, MRMS or the CONUS map frame.
+
+Fixed: `woof-nam adjoint-test --suite nam-default` on a plain nest ended in a traceback
+- A plain 3 km nest's configuration runs microphysics every second step (`nprecip=2`), and such a step launches
+  `cltend`, which has no adjoint: the door recorded and then stopped with `MissingAdjoint: ... 'cltend'`. Both
+  doors (`adjoint-test`, `sensitivity`) and `Adjoint(...)` now read the run's step schedule before recording and
+  refuse by name any of `nphs`, `nprecip`, `nrads`, `nradl`, `idtad`, `idtadt` other than 1 (nprecip: `cltend` has
+  no adjoint; the others: every gate ran with 1), printing the `NAMGPU_CONFIG_SET` that runs:
+  `convection=none,nphs=1,nprecip=1,nrads=1,nradl=1,idtad=1,idtadt=1` for `nam-default`, the scheme list plus the same six for the covered
+  suite. `gwdflg=true` set for the adjoint's run over a restart made with `gwdflg=false` (a plain nest's) stopped
+  with `KeyError: 'HCNVX'` in the drag driver; it is now refused by name before recording as well.
+  docs/adjoint.md's commands now work as printed on a plain nest.
+- `woof-nam adjoint-test` sized one step whatever `--steps` asked: `--suite nam-default --steps 1,6` on a 28 x 33
+  nest passed the check on a 16 GB card, and its 6-step window ran out of card memory 20 minutes in, with a
+  traceback that took the finished 1-step window's receipt with it. The door now sizes the longest window asked
+  for (gate 1 keeps its steps on one tape; the checkpoint check keeps its states) and refuses before recording,
+  naming the card, the need and the longest window that fits (`--steps K`). The nam-default estimate gains a part
+  of each further step that does not grow with the grid (1,120 MiB, the least that makes that measured failure
+  refused). Every window now writes its receipt and verdict (`complete: false`) and prints one line as soon as it
+  ends, and a window that still runs out of memory (CuPy's pool or the CUDA driver's `CUDA_ERROR_OUT_OF_MEMORY`)
+  ends with a named line (exit 3), not a traceback.
+- The nam-default one-step adjoint of an 87 x 101 nest ran out of memory on a 32 GB card at its smallest
+  tape window while idle tape caches held card memory. A column adjoint that runs out of memory now first hands
+  back every idle tape cache (the covered suite's shared tapes, the other precision's tapes) before taking smaller
+  windows. On a 96 GB card one whole 87 x 101 gradient ran with the default tapes (card peak 64,179 MiB,
+  48 to 77 minutes); on a 32 GB card it runs out at the default tapes and with the tapes capped at 2 GiB, so the door refuses it on 32 GB and smaller cards. docs/adjoint.md gains "What nam-default runs on in this release", with time per step.
+
+Fixed: a forecast compiled by NVRTC 13.0 on a compute capability 10.0 card ran to unphysical values
+- On a compute capability 10.0 card (sm_100) NVRTC 13.0 builds the forecast's kernels wrong: the 12 km parent
+  (North America) case left temperatures of -18,951 K in the turbulence stage at its first filter step and ended non-finite, where under
+  NVRTC 13.5 the same case ran its 6 hours with a finite end state. A card of compute capability 10.x with NVRTC
+  older than 13.5 is now refused by name, with the install that fixes it (`pip install 'nvidia-cuda-nvrtc>=13.5'`):
+  `woof-nam nest` before the card is asked for or anything is downloaded, every other door at its first kernel
+  build, before any kernel runs, and `woof-nam doctor` prints it. Other cards are not affected.
+
+Added (experimental, off by default)
+- `NAMGPU_FAST_KERNELS=1` turns on five faster kernel paths, each writing the same bits as the default path it
+  replaces; unset, or any value but `1`, every launch is the default one, and steps recorded by `namgpu.ad`
+  (the adjoint and tangent doors) always keep the default kernels:
+  - the regional ADV1 temperature and momentum boundary kernels and the ADV2 tracer boundary kernel launch over
+    the boundary strips only (`lnsad + 2` cells on each side) instead of the whole grid (at 954 x 835 x 60,
+    1,920,000 threads a launch in place of 48,384,000); row slabs on more than one card and grids too narrow for
+    the strips keep the whole-grid launch;
+  - the vertical sound-wave solve (dyn-vsound) takes a 60-level kernel, `vsound_col60`, which eliminates each row
+    of the column's tridiagonal system as soon as its two layers are known and keeps five level arrays a thread
+    in place of eleven (local memory 1,224 bytes a thread in place of 2,640); used only at 60 levels;
+  - the short-wave gas and optics depths move to the two-stream solver's layout in one shared-memory tile kernel
+    (`kernels/rrtm_sw_transpose.cu`) instead of a transposed copy, and the short-wave chunk scratch of the
+    whole-domain memory path is allocated at the first chunk's real size (none on a call with no day column);
+  - the short-wave two-stream solver (`spcvrtc`) launches once a spectral band, 14 launches a short-wave chunk in
+    place of 112, each column visiting its band's g-points in the original order through the released
+    single-g-point routine compiled as a device function (`kernels/rrtm_sw_spcvrtc_band.cuh`);
+  - the long-wave bands 3 and 5 write their optical depths and Planck fractions straight into their g-point
+    planes of the radiation chunk's pair, in place of a zeroed array of their own and a copy into the pair.
+
+Added (development tools, from a checkout; not in the wheel)
+- `tools/parity_history.py` compares two runs' hourly histories word for word as stored (masking and scaling
+  off, bounded reads, the first differing index with its raw words), and `tools/parity_compare.py` compares two
+  native end states bit for bit (T, U, V, W, Q, PINT/PD, REFL_10CM); each with a self-test and its receipt.
+  `tools/suite-compare.py` and `tools/suite-receipt.py` compare and assemble pytest receipts.
+  docs/parity-tools.md says how to run them.
+
+Fixed: a new user could not run `woof-nam nest` after the README's install (published 0.2.2 and earlier)
+- The README's install staged the terrain only (`gpuwm fetch-geog --datasets topo_gmted2010_30s`), but a nest
+  builds its static fields from six more WPS_GEOG datasets: `woof-nam nest` stopped in the static build with a
+  traceback naming the land-use set, and after that was fetched, the soil set. `woof-nam doctor` called the land
+  data "optional" and named one dataset. Now: `woof-nam fetch-geog` (new, in the README's install) stages all
+  seven with gpuwm's pinned fetch, about 2.0 GiB of downloads and 26 GiB on disk (`--terrain-only` for the 12 km
+  run alone); the datasets are also read from the folder a plain `gpuwm fetch-geog` stages into; `woof-nam nest`
+  checks them before it asks for the card or downloads anything and stops with one line naming every missing
+  dataset and the command; the static build and every other door give that line in place of a traceback; and
+  the doctor lists each missing dataset as required for `nest`.
+
+Added
+- `--tracer-sqrt-floor F` on both doors (`tracer_sqrt_floor`; experimental, off by default): a floor in the
+  derivative of the tracer advection's square-root transform, `1 / (2 sqrt(max(s, F)))`. On a real cloudy 3 km
+  afternoon start the exact gradient of a box-mean temperature holds for about 4 minutes and is of no use at 30;
+  with F = 3e-5 it holds for 30 minutes within about 10 % of the forecast's own differences on three cards, and
+  does not hold at 60. A regularised derivative, with its own dot test (1.3e-15); the forecast is untouched;
+  accepted in both suites. docs/adjoint.md has the measurements.
+- The boundary-read step (`bnd_read_bc_scatter`) has an adjoint, so a window may cross the forecast's 3-hourly
+  lateral-boundary read (a nest fed from boundary files): `adjoint-test` across the 21Z read of a real 3 km nest
+  passes with the forecast byte for byte the released 0.2.2's and 3 checkpoints across the read giving the same
+  bytes. A window is refused before anything is recorded only when a boundary file it would read is not on
+  disk, naming the file and the longest window that fits. Measured across and up to a read: on a clear
+  early-afternoon start the exact gradient holds for an hour and not for two (the forecast moves by 0.5 to 0.6
+  of what the gradient says, with or without a read in the window; cause not known); from a 22Z start of the
+  cloudy nest it holds for two hours within 3 % for temperature with `--tracer-sqrt-floor 3e-5`.
+- The Ferrier-Aligo and T/Q-adjustment column adjoints keep their frames in the memory pool for the columns of a
+  range, not on each thread's stack: the CUDA driver had reserved about 54 KB for every thread the card can
+  hold, whatever the grid (computed: 9.8 GiB on a 24 GB card, 13.1 on a 32 GB card, 14.5 on a 96 GB card).
+  Measured on an RTX 5090 with the release gate's cloudy start: the door's process held 15.9 GB before the move
+  (1 step, tapes capped at 2 GiB) and 10.4 GB after it (1 and 6 steps, tapes capped at 1 GiB), about 5 GiB less;
+  what the driver still reserves for the other column adjoints has not been measured apart.
+  `adjoint-test` runs the other install's forecast before the adjoint kernels are loaded. The size estimate
+  behind the too-large-grid refusal still counts the old reservation, so it is conservative (by about 5 GiB on
+  that card).
+- The nam-default suite's four largest column adjoints (BMJ, MYJ, the long-wave and short-wave solvers) keep
+  their frames in pool memory too: its one-step gradient on an RTX 5090 took 13.8 GB where it took 17.8 GB, the
+  gradients equal to rounding.
+- `woof-nam sensitivity` chooses how the YSU boundary-layer top enters the derivative in the covered suite
+  (`--pbl-top auto`, its default): it runs the plain forecast over the window first and holds the top height
+  where the boundary layer grows through the window (its top rose in more than half of the measured columns'
+  15-minute reads), keeping the exact derivative otherwise; it prints the choice and records it in the receipt.
+  `--pbl-top held` and `exact` choose by hand; `woof-nam adjoint-test` and `Adjoint(...)` keep exact. Against the
+  forecast's own differences on real 3 km starts, temperature along its gradient: a clear daytime window holds
+  within 2 % at 30 minutes, 7 % at 60, 10 % at 2 hours and 16 % at 3 hours (across a boundary read) with the
+  height held, where the exact derivative gives twice the forecast's response at 2 hours; a cloudy afternoon
+  window with `--tracer-sqrt-floor 3e-5` holds within 4 % at 30 minutes and 19 % at 60, where it did not hold at
+  60 with exact; a late-afternoon window whose layer does not grow holds within 3 % at 2 hours with exact, which
+  the door then keeps.
+- `woof-nam sensitivity` says, before it records, when the mean wind over the measured box carries all of it into
+  the nest's upwind boundary zone within the window (and after how many minutes), and records `upwind_reach` in
+  the receipt: past that point the large-scale part of the gradient has left the nest through its boundary and
+  the map inside is mostly grid-scale.
+- The adjoint refuses a grid too large for the card before it records anything, naming the grid, the card's
+  memory and the largest square grid that its estimate lets through (`namgpu.ad.sizes`, a line through the
+  measured runs in docs/adjoint.md; `NAMGPU_AD_ALLOW_LARGE=1` runs it anyway). Before, such a window recorded
+  for minutes and stopped out of memory: the 12 km parent grid (954 x 835 x 60) needs about 255 GiB for one
+  step, and a 256 x 256 x 60 window of the nam-default suite ran out on a 96 GB card. The parent grid's adjoint
+  is not part of 0.3.0 (docs/adjoint.md says what would bring it in).
+- docs/adjoint.md, "How long a window can be trusted": `woof-nam sensitivity` measured against the forecast's
+  own differences on real 3 km nests at 36, 96, 288 and 576 steps. On a clear start the gradient holds to 30
+  minutes within about 8 %; on a start with convective cloud for about 4 minutes, and it is of no use at 30
+  minutes and beyond.
+- **Experimental, off unless asked for:** the adjoint of WOOF-NAM's default NAM suite without convection,
+  `woof-nam adjoint-test --suite nam-default` / `woof-nam sensitivity --suite nam-default` /
+  `namgpu.ad.Adjoint(ctx, drv, suite="nam-default")`: RRTM shortwave and longwave (every kernel of the radiation
+  unit and the Python copies between them), MYJ boundary layer, its surface layer (JSFC), Noah, Ferrier-Aligo,
+  gravity-wave drag on or off; RRTM's clouds as radiation sees them and the long-wave transmittance table index
+  are held. The short-wave path (the solver `phys_rrtm_sw_spcvrtc` and band 20 `rrtm_sw_taumol20`) is
+  differentiated: after the solver's generated files were put back on the released arithmetic both pass their
+  kernel checks on sm_120 and sm_89, and the whole step passed with them on a daytime clear start at 1 and 6
+  steps on sm_120 (forecast byte for byte the released 0.2.2's, repeat and checkpoints 0 bytes, no gross fail);
+  `NAMGPU_AD_SHORTWAVE=held` holds the path, and both doors say which. A run
+  that launches one of the 13 kernels no checked start launched is refused, naming the kernel, and so are
+  `--pbl-top held` and `--microphysics-table-width` in this suite. The suite is offered on CUDA
+  compute capability 12.0 and 8.9 (its whole step passes on an RTX 4090 over 1 step) and refused by name on a card
+  below 8.9, where its whole-step gates have not run (kernel by kernel on an RTX 4090
+  its MYJ kernel equals the forecast's word for word once neither is contracted; under fast numerics the two
+  differ where NVRTC fuses multiply-adds, as the forecast's own MYJ does between architectures). BMJ convection is refused by name (its reverse kernel's own forward does not reproduce
+  the released kernel); run the forecast with `NAMGPU_CONFIG_SET=convection=none`. The default (`--suite covered`)
+  and every forecast are unchanged. The kernels' tapes run in windows of threads when a launch needs more tape than
+  the card has free, so no domain size has a thread limit. docs/adjoint.md has the suite table and the checks.
+- Experimental derivative-only options for the adjoint, every one off by default (`namgpu.ad.Regularisation`;
+  `--pbl-top held` and `--microphysics-table-width W` on both doors). `--pbl-top held` (`pbl_top="held"`) holds
+  the YSU boundary-layer top height at the forecast's value in the derivative, as its level always is: an
+  approximation for responses the exact derivative does not predict at finite sizes (near-surface wind under a
+  cloudy boundary layer), with no dot test, since YSU has no tangent-linear here. With a width, the rain tables
+  of Ferrier-Aligo are interpolated across bins in the derivative, through a second adjoint kernel built from
+  one source with its tangent-linear (dot test within 5.2e-15). Neither changes the forecast that is recorded;
+  with both off the gradients are those without the options. A smoothed YSU boundary-layer top is not offered:
+  its tangent-linear and adjoint agree only to 8.9e-12 against the 1e-12 the dot test asks. docs/adjoint.md has
+  one table of exact against held, with the perturbation sizes below which the exact derivative agrees with
+  finite differences, and gives the checks.
+- `woof-nam adjoint-test` and `woof-nam sensitivity`, and the `namgpu.ad` package behind them: the adjoint of the
+  WOOF-NAM step for one physics suite (RRTMGP radiation, YSU boundary layer, revised MM5 surface layer, Noah land
+  surface, Ferrier-Aligo microphysics, no convection, gravity-wave drag on or off). `sensitivity` writes the
+  gradient of a box mean of a forecast field with respect to the state some steps earlier; `adjoint-test` checks
+  the adjoint against finite differences of the forecast and prints the result field by field. The default NAM
+  suite (RRTM, BMJ, MYJ) has no adjoint and is refused, naming each scheme. Radiation's cloud fraction is held
+  where it divides the cloud water path, like the McICA cloud masks (`--cloud-fraction live` differentiates it).
+  A forecast that does not call these doors runs exactly as before. Needs gpuwm 3.0.7 or newer. docs/adjoint.md says
+  what is differentiated and held and gives the checks' results.
+
+Fixed
+- `woof-nam nest` with gravity-wave drag on (`gwdflg=true`) no longer stops in its start on some small grids: a
+  96 km 3 km nest at 32.25N 93.25W stopped with "origin wbd/sbd from the SW H point ... disagree with the
+  configured origin", 1.19e-5 rad apart (2 % of a grid cell), from the float32 rounding of the grid's corner
+  against a fixed 1e-5 rad bound. The bound is now a tenth of the grid step, which still refuses a corner a cell
+  off. Gravity-wave drag is off by default at 3 km, so a plain run did not reach this.
+
+Changed
+- The adjoint's column kernels (Ferrier-Aligo, YSU, the surface layer, Noah, gravity-wave drag and the column
+  adjustment and advection kernels that keep a tape per column) run in ranges of columns, one after another,
+  when their tapes would not fit in card memory at once. The Ferrier-Aligo tape is 4 MiB a column, so a
+  256 x 256 grid asked 256 GiB at once and could not run on any card. The budget is half of the card memory
+  free for the tapes when a launch starts (`NAMGPU_AD_TAPE_MIB` sets it); a grid that fitted before runs in one
+  range as before, and ranges give the same gradient byte for byte (the columns are independent).
+- Gate 3's gross fail (the door's exit status and the release gate) is measured over the summed terms of the
+  adjoint's derivative, not over their net: a fail is gross when at no three consecutive sizes the forecast's
+  central difference is within 5 % of g.d, the 5 % taken of the absolute column sums of g_i d_i added up. A
+  direction of waves or noise cancels in the net (to 2.7 % of the summed terms in one measured case), and as a
+  ratio to the net the verdict followed that cancellation. Measured on real starts on an RTX PRO 6000, the
+  default derivative's fails need a band of at most 2.2 % and the one known derivative off by a steady fraction
+  (`--cloud-fraction live` on a cloudy start) 7.8 % or more. Receipts carry the summed terms and the departure
+  beside the ratio. docs/adjoint.md has the measurement.
+- Known limit of the check: on an RTX 4090 (24 GB, sm_89) with gpuwm 3.0.8, `woof-nam adjoint-test` on the
+  cloudy real 3 km start (28 x 33 x 60) exits 1. Over 1 step, with the default derivative, the rain field
+  (F_RAIN) misses gate 3's 5 % band: it is off by 0.93 to 7.13 % of the summed terms at the eight sizes and
+  needs 5.41 % to pass. gpuwm 3.0.7 gives the same numbers. Gates 1, 2 and 4 and the checkpoints hold (the
+  recorded forecast is the plain forecast, byte for byte). The clear start and the built-in state pass on that
+  card, and the cloudy start passed on an RTX PRO 6000 and an RTX 5070 Ti. docs/adjoint.md has the numbers.
+- `woof-nam adjoint-test` no longer stops when the forecast refuses a perturbed state of gate 3 (on a
+  256 x 256 x 60 start, gpuwm's radiation refused one cloud-water value of -4.2e-14 along the point direction):
+  that direction is not judged, and the receipt gives the refusal.
+- The optional shared-card lease (`WOOF_NAM_BOX=1`, off by default) no longer assumes a lease runner or folder
+  of its own: it takes a lease only when `NAMGPU_LEASE_RUNNER` names the site's runner, and logs only to
+  `NAMGPU_LEASE_LOG`. A plain run never took a lease and is unchanged.
+
 ## 0.2.2
 
 Fixed: a 1.5 km nest inside a live 12 km parent (published 0.2.0 and 0.2.1)
@@ -436,8 +664,8 @@ Changed
 - `woof-nam nest --source era5`: nests start from the ERA5 reanalysis, as `woof-nam run` does. A source with no row
   is now refused before any stage, `--dry-run` included.
 
-- `woof-nam products` on a nest's history says in one line that the awphys GRIB2 files are cut from the 12 km CONUS
-  grid, instead of an IndexError for every hour.
+- `woof-nam products` on a nest's history says in one line that the awphys GRIB2 files are cut from the 12 km parent
+  (North America), instead of an IndexError for every hour.
 
 - New `woof-nam doctor`: the card, CuPy and NVRTC (a test kernel), the terrain data, the map renderer, the GRIB2
   writer, and what the card can run by the doors' memory estimate (the 12 km grid, 100 x 100 and 333 x 333 nests,

@@ -1,0 +1,114 @@
+{
+  "source": "phys_rrtm_grrad_gases.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_rrtm_grrad_gases",
+      "tl_name": "phys_rrtm_grrad_gases_tl",
+      "ad_name": "phys_rrtm_grrad_gases_ad",
+      "args": [
+        {
+          "name": "plyr",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "plvl",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "tlyr",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "tskn",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "tgrs",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "qgrs",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "tlvl",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "tvly",
+          "type": "float",
+          "role": "inout",
+          "array_id": 6,
+          "track_slot": 1
+        },
+        {
+          "name": "qlyr",
+          "type": "float",
+          "role": "inout",
+          "array_id": 7,
+          "track_slot": 2
+        },
+        {
+          "name": "tem2da",
+          "type": "float",
+          "role": "inout",
+          "array_id": 8,
+          "track_slot": 3
+        },
+        {
+          "name": "tem2db",
+          "type": "float",
+          "role": "inout",
+          "array_id": 9,
+          "track_slot": 4
+        },
+        {
+          "name": "tsfa",
+          "type": "float",
+          "role": "out",
+          "track_slot": 5
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ivflip",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 6
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_grrad_gases.cu",
+  "orig_source_sha256": "1b4d4b0c7f031cabe97d40568eda058178ba9652a99f4c9f849100e40c04e1f4",
+  "included_sha256": {},
+  "cast_notes": []
+}

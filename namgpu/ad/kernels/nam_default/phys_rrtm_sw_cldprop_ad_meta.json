@@ -1,0 +1,193 @@
+{
+  "source": "phys_rrtm_sw_cldprop.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_rrtm_sw_cldprop",
+      "tl_name": "phys_rrtm_sw_cldprop_tl",
+      "ad_name": "phys_rrtm_sw_cldprop_ad",
+      "args": [
+        {
+          "name": "cfrac",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "cliqp",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "reliq",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "cicep",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "reice",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "cdat1",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "cdat2",
+          "type": "float",
+          "role": "in",
+          "array_id": 6
+        },
+        {
+          "name": "cdat3",
+          "type": "float",
+          "role": "in",
+          "array_id": 7
+        },
+        {
+          "name": "cdat4",
+          "type": "float",
+          "role": "in",
+          "array_id": 8
+        },
+        {
+          "name": "cf1",
+          "type": "float",
+          "role": "in",
+          "array_id": 9
+        },
+        {
+          "name": "extliq1",
+          "type": "float",
+          "role": "in",
+          "array_id": 10
+        },
+        {
+          "name": "ssaliq1",
+          "type": "float",
+          "role": "in",
+          "array_id": 11
+        },
+        {
+          "name": "asyliq1",
+          "type": "float",
+          "role": "in",
+          "array_id": 12
+        },
+        {
+          "name": "extice2",
+          "type": "float",
+          "role": "in",
+          "array_id": 13
+        },
+        {
+          "name": "ssaice2",
+          "type": "float",
+          "role": "in",
+          "array_id": 14
+        },
+        {
+          "name": "asyice2",
+          "type": "float",
+          "role": "in",
+          "array_id": 15
+        },
+        {
+          "name": "extice3",
+          "type": "float",
+          "role": "in",
+          "array_id": 16
+        },
+        {
+          "name": "ssaice3",
+          "type": "float",
+          "role": "in",
+          "array_id": 17
+        },
+        {
+          "name": "asyice3",
+          "type": "float",
+          "role": "in",
+          "array_id": 18
+        },
+        {
+          "name": "taucw",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "ssacw",
+          "type": "float",
+          "role": "inout",
+          "array_id": 19,
+          "track_slot": 1
+        },
+        {
+          "name": "asycw",
+          "type": "float",
+          "role": "out",
+          "track_slot": 2
+        },
+        {
+          "name": "cldfrc",
+          "type": "float",
+          "role": "out",
+          "track_slot": 3
+        },
+        {
+          "name": "cldf",
+          "type": "float",
+          "role": "out",
+          "track_slot": 4
+        },
+        {
+          "name": "nlay",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "iswcliq",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "iswcice",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "isubcsw",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 5
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_sw_cldprop.cu",
+  "orig_source_sha256": "df73bc05058db78b45a4689b8c14281b68724b7f893e2926281b3541e7273296",
+  "included_sha256": {},
+  "cast_notes": []
+}

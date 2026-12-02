@@ -2,9 +2,10 @@
 
 Checks, each one line: the card (nvidia-smi: name, memory, driver), CuPy and NVRTC (a small kernel compiled and run),
 the WPS_GEOG terrain every run reads and the land
-data a new grid's static build reads (optional: the 12 km run does not read it), the map renderer, the GRIB2 writer of
+data a new grid's static build reads (required for `woof-nam nest`, the suite and every grid but the 12 km parent: each
+missing dataset is named, with the command that fetches them), the map renderer, the GRIB2 writer of
 `woof-nam products`, gpuwm-hex (only TEMPO, MYNN v6.1 and the suites built on them need it), and what fits on the card by the same memory estimate the `nest` and `run` doors refuse with
-(nest/domain.py vram_estimate): the 12 km CONUS grid and the largest square 3 km nest.
+(nest/domain.py vram_estimate): the 12 km parent (North America) and the largest square 3 km nest.
 Exit 0 when the card and CuPy work (missing data and writers are listed with the command that fetches them),
 1 when there is no usable card or CuPy cannot compile.
 """
@@ -59,21 +60,27 @@ def terrain() -> tuple[bool, str]:
         path = sb.dataset(roots, "topo_gmted2010_30s")
     except FileNotFoundError:
         return False, ("topo_gmted2010_30s not under NAMGPU_GEOG, WPS_GEOG or ~/WPS_GEOG (every run reads it; "
-                       "`gpuwm fetch-geog --datasets topo_gmted2010_30s --root ~/WPS_GEOG`)")
+                       "`woof-nam fetch-geog` stages it with the land data a nest reads, `woof-nam fetch-geog "
+                       "--terrain-only` or `gpuwm fetch-geog --datasets topo_gmted2010_30s --root ~/WPS_GEOG` "
+                       "the terrain alone)")
     return True, f"topo_gmted2010_30s under {path.parent}"
 
 
 def nest_land() -> tuple[bool, str]:
-    """The land sets a static build reads: the nests, the suite and every grid but the 12 km parent build their
-    static fields from them on first use. The 12 km run does not read them, so without them the line is optional."""
+    """Every dataset a static build reads: `woof-nam nest`, the suite and every grid but the 12 km parent build
+    their static fields from them on first use, so for those doors each one is required. The line names every
+    missing dataset and the command that fetches them. (The 12 km `woof-nam run` reads the terrain alone.)"""
     from namgpu.init import static_build as sb
     roots = sb.geog_roots()
     try:
         rows = sb.resolve_datasets(roots, soil=sb.soil_set())
+    except sb.GeogMissing as e:
+        return False, ("required for `woof-nam nest`: " + sb.missing_message(e.missing, roots)
+                       + ". The 12 km `woof-nam run` reads the terrain alone")
     except Exception as e:  # noqa: BLE001
-        return False, (f"{str(e).splitlines()[0]} (the 12 km run does not need it; nests, the suite and the other "
-                       f"grids build their static fields from it: `gpuwm fetch-geog --root ~/WPS_GEOG`)")
-    return True, f"{len(rows)} WPS_GEOG datasets under {', '.join(str(r) for r in roots)}"
+        return False, f"required for `woof-nam nest`: {str(e).splitlines()[0]}"
+    names = ", ".join(r["dataset"] for r in rows.values())
+    return True, f"all {len(rows)} datasets `woof-nam nest` reads ({names}) under {', '.join(str(r) for r in roots)}"
 
 
 def renderer() -> tuple[bool, str]:
@@ -123,7 +130,7 @@ def _what_fits(c: dict) -> list[str]:
     # the run door's check (run_forecast.memory_check): the fit path's working set, the smallest any path has
     e = domain.vram_estimate(CONUS12, statemod.FIT_RRTM_ROWS, 1, c["index"], path="fit")
     verdict = "yes" if e["total_gib"] <= free else "no"
-    out.append(f"12 km CONUS (woof-nam run, 954 x 835): {verdict}, needs about {e['total_gib']} GiB, "
+    out.append(f"12 km parent, North America (woof-nam run, 954 x 835): {verdict}, needs about {e['total_gib']} GiB, "
                f"{free:.2f} GiB free")
     for n in (100, 333):
         pf = domain.preflight({"im": n, "jm": n}, free=free, index=c["index"])
@@ -166,7 +173,16 @@ def main(argv=None) -> int:
     ok, msg = cupy_check()
     _line("ok" if ok else "FAILED", "cupy/nvrtc", msg)
     bad += 0 if ok else 1
-    for what, fn, absent in (("terrain", terrain, "missing"), ("nest land data", nest_land, "optional"),
+    if c is not None:
+        try:
+            from namgpu import kernels as _k
+            _why = _k.compiler_refusal(*_k.card_pair(str(c["index"])))
+        except Exception:  # noqa: BLE001  (no NVRTC: the cupy/nvrtc line above already failed)
+            _why = None
+        if _why:
+            _line("REFUSED", "card and compiler", _why)
+            bad += 1
+    for what, fn, absent in (("terrain", terrain, "missing"), ("nest land data", nest_land, "missing"),
                              ("map renderer", renderer, "missing"), ("GRIB2 writer", writer, "missing"),
                              ("gpuwm-hex", hex_check, "missing")):
         ok, msg = fn()

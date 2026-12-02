@@ -1,0 +1,90 @@
+{
+  "source": "phys_rrtm_getgases.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_rrtm_getgases",
+      "tl_name": "phys_rrtm_getgases_tl",
+      "ad_name": "phys_rrtm_getgases_ad",
+      "args": [
+        {
+          "name": "plvl",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "xlon",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "xlat",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "co2_glb",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "gco2cyc",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "co2vmr_sav",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "gasvmr",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "lmax",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ico2flg",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "kmonsav",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ivflip",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 1
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_getgases.cu",
+  "orig_source_sha256": "625e8417c1d496a9b618645b7792be01a66af0e47c128a52f88f2d8577ca81f1",
+  "included_sha256": {},
+  "cast_notes": []
+}

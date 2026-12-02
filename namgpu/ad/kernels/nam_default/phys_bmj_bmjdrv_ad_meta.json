@@ -1,0 +1,341 @@
+{
+  "source": "phys_bmj_bmjdrv.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_bmj_bmjdrv_column",
+      "tl_name": "phys_bmj_bmjdrv_column_tl",
+      "ad_name": "phys_bmj_bmjdrv_column_ad",
+      "args": [
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "LM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ntsd",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ncnvc",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "dt",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "dyh",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "fres",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "fr",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "fsl",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "fss",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "entrain",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "newall",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "newswap",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "newupup",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "nodeep",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "a2",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "a3",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "a4",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "cappa",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "cp",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "eliv",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "elwv",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "epsq",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "g",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "p608",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "pq0",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "r_d",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "tiw",
+          "type": "float",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "PHINT",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "PHMID",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "EXNER",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "Q",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "T",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "U_PHY",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "V_PHY",
+          "type": "float",
+          "role": "in",
+          "array_id": 6
+        },
+        {
+          "name": "TH",
+          "type": "float",
+          "role": "in",
+          "array_id": 7
+        },
+        {
+          "name": "XLAND",
+          "type": "float",
+          "role": "in",
+          "array_id": 8
+        },
+        {
+          "name": "DXH",
+          "type": "float",
+          "role": "in",
+          "array_id": 9
+        },
+        {
+          "name": "KPBL",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "CLDEFI",
+          "type": "float",
+          "role": "inout",
+          "array_id": 10,
+          "track_slot": 0
+        },
+        {
+          "name": "CU_ACT_FLAG",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "RAINCV",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "CUTOP",
+          "type": "float",
+          "role": "inout",
+          "array_id": 11,
+          "track_slot": 2
+        },
+        {
+          "name": "CUBOT",
+          "type": "float",
+          "role": "inout",
+          "array_id": 12,
+          "track_slot": 3
+        },
+        {
+          "name": "DUDT_PHY",
+          "type": "float",
+          "role": "out",
+          "track_slot": 4
+        },
+        {
+          "name": "DVDT_PHY",
+          "type": "float",
+          "role": "out",
+          "track_slot": 5
+        },
+        {
+          "name": "RTHCUTEN",
+          "type": "float",
+          "role": "out",
+          "track_slot": 6
+        },
+        {
+          "name": "RQCUTEN",
+          "type": "float",
+          "role": "out",
+          "track_slot": 7
+        },
+        {
+          "name": "tb_ptbl",
+          "type": "float",
+          "role": "in",
+          "array_id": 13
+        },
+        {
+          "name": "tb_qs0",
+          "type": "float",
+          "role": "in",
+          "array_id": 14
+        },
+        {
+          "name": "tb_sqs",
+          "type": "float",
+          "role": "in",
+          "array_id": 15
+        },
+        {
+          "name": "tb_sthe",
+          "type": "float",
+          "role": "in",
+          "array_id": 16
+        },
+        {
+          "name": "tb_the0",
+          "type": "float",
+          "role": "in",
+          "array_id": 17
+        },
+        {
+          "name": "tb_ttbl",
+          "type": "float",
+          "role": "in",
+          "array_id": 18
+        },
+        {
+          "name": "tb_stheq",
+          "type": "float",
+          "role": "in",
+          "array_id": 19
+        },
+        {
+          "name": "tb_the0q",
+          "type": "float",
+          "role": "in",
+          "array_id": 20
+        },
+        {
+          "name": "tb_ttblq",
+          "type": "float",
+          "role": "in",
+          "array_id": 21
+        }
+      ],
+      "n_track_slots": 8
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_bmj_bmjdrv.cu",
+  "orig_source_sha256": "6e6d7ac2caa95821ce6dc6298314835e0f680fed86a3068da029bcb4d962365d",
+  "included_sha256": {
+    "phys_bmj_column.cuh": "65edcba038c0ed63465dbbdfecbf87144b40f25d5438958ca251192964fc9468",
+    "phys_bmj_ttblex.cu": "01dc6d7aa090c01e2dc78f4c9e989b46c3c7ccf5010507cf409f3101e30fb0e2"
+  },
+  "cast_notes": []
+}

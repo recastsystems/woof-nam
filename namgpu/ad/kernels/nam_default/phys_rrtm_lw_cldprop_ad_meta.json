@@ -1,0 +1,95 @@
+{
+  "source": "phys_rrtm_lw_cldprop.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_rrtm_lw_cldprop",
+      "tl_name": "phys_rrtm_lw_cldprop_tl",
+      "ad_name": "phys_rrtm_lw_cldprop_ad",
+      "args": [
+        {
+          "name": "clouds",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "absliq1",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "absice1",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "absice2",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "absice3",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "ipat",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "taucld",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "cldf",
+          "type": "float",
+          "role": "out",
+          "track_slot": 1
+        },
+        {
+          "name": "nlay",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ilwcliq",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "ilwcice",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "isubclw",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "IM",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "JM",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 2
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_lw_cldprop.cu",
+  "orig_source_sha256": "55994c9ff3915ada63abf0677aefc91cdbd07feb15c44c8fb1abfbcedab46499",
+  "included_sha256": {},
+  "cast_notes": []
+}

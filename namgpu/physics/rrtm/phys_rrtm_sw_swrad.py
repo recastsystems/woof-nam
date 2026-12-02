@@ -360,7 +360,10 @@ def run(ctx, has_htrswb: bool = False, nc: int = NC_DEFAULT):
         full = None
         from namgpu.physics.rrtm import rrtm_chunk  # noqa: PLC0415
         ws = rrtm_chunk.workspace(ctx) if _fit else None
-        sc = None if _fit else chunk_scratch(cp, nc, nlay, nlp1)
+        # NAMGPU_FAST_KERNELS=1 (experimental): the non-fit scratch is allocated at the first chunk's real size
+        # (none at all on a call with no day column), not first at nc and then again at ncur. The same fresh
+        # zeros reach every chunk either way; the default keeps the eager allocation.
+        sc = None if (_fit or kernels.fast_kernels()) else chunk_scratch(cp, nc, nlay, nlp1)
         for cstart in range(0, nday, nc):
             ncur = min(nc, nday - cstart)
             ncur = -(-ncur // 8) * 8
@@ -376,7 +379,7 @@ def run(ctx, has_htrswb: bool = False, nc: int = NC_DEFAULT):
                 sc = {k: v[:ncur] for k, v in full.items()}
                 for v in sc.values():
                     v.fill(0)
-            elif not _fit and ncur != nc:
+            elif not _fit and (sc is None or ncur != nc):
                 sc = chunk_scratch(cp, ncur, nlay, nlp1)
             _prep_chunk(inp, sc, ndayp, idxday, cstart, ncur, nlay, nlp1, jm, im, solcon,
                         stream=ctx.stream)

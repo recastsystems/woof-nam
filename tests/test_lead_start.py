@@ -210,8 +210,10 @@ def test_fetch_says_what_it_chose_and_refuses_in_plain_words():
                     (dict(cycle="2026111212", at="2026112021"), "--at chooses the source run"),
                     (dict(at="2026112"), "want a time"),
                     (dict(), "give --cycle")):
+        # the clock is fixed: "analyses only ... ahead of now" is said while the start (2026-11-20 21Z) is ahead
+        # of now; read from the real clock this refusal changed on 20 Nov 2026 and the test failed from then on
         with pytest.raises(SystemExit, match=why) as e:
-            init_fetch_case.choose_start(fetch_args(**kw))
+            init_fetch_case.choose_start(fetch_args(**kw), now=datetime(2026, 11, 12, 19), posted=lambda c, l: True)
         assert str(e.value).startswith("woof-nam fetch: refused: ")
     at = init_fetch_case.choose_start(fetch_args(at="2026012315", hours=6), now=datetime(2026, 11, 12, 19),
                                       posted=lambda c, l: True)

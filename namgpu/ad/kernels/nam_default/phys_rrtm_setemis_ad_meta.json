@@ -1,0 +1,98 @@
+{
+  "source": "phys_rrtm_setemis.cu",
+  "scalar_type": "float",
+  "kernels": [
+    {
+      "name": "phys_rrtm_setemis",
+      "tl_name": "phys_rrtm_setemis_tl",
+      "ad_name": "phys_rrtm_setemis_ad",
+      "args": [
+        {
+          "name": "glon",
+          "type": "float",
+          "role": "in",
+          "array_id": 0
+        },
+        {
+          "name": "glat",
+          "type": "float",
+          "role": "in",
+          "array_id": 1
+        },
+        {
+          "name": "sm",
+          "type": "float",
+          "role": "in",
+          "array_id": 2
+        },
+        {
+          "name": "sice",
+          "type": "float",
+          "role": "in",
+          "array_id": 3
+        },
+        {
+          "name": "si",
+          "type": "float",
+          "role": "in",
+          "array_id": 4
+        },
+        {
+          "name": "sncovr",
+          "type": "float",
+          "role": "in",
+          "array_id": 5
+        },
+        {
+          "name": "z0",
+          "type": "float",
+          "role": "in",
+          "array_id": 6
+        },
+        {
+          "name": "stdh",
+          "type": "float",
+          "role": "in",
+          "array_id": 7
+        },
+        {
+          "name": "tskin",
+          "type": "float",
+          "role": "in",
+          "array_id": 8
+        },
+        {
+          "name": "idxems",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "sfc_flags",
+          "type": "int",
+          "role": "passive_ptr"
+        },
+        {
+          "name": "sfcemis",
+          "type": "float",
+          "role": "out",
+          "track_slot": 0
+        },
+        {
+          "name": "im",
+          "type": "int",
+          "role": "passive_scalar"
+        },
+        {
+          "name": "jm",
+          "type": "int",
+          "role": "passive_scalar"
+        }
+      ],
+      "n_track_slots": 1
+    }
+  ],
+  "input_file": "namgpu/kernels/phys_rrtm_setemis.cu",
+  "orig_source_sha256": "d6ac0a724543f91a8db168e3fe8aceedafa907cefecbe03ecc4047dd339fd1b4",
+  "included_sha256": {},
+  "cast_notes": []
+}
