@@ -50,17 +50,39 @@ __device__ __forceinline__ float bmj_ttblex(
     // ----------------scaling pressure & tt table index----------------------
     const float pk = prsmid;
     const float tpk = (pk - plx) * rdpx;
+#ifdef NAMGPU_KERNEL_GUARDS
+    // Clamp in float before casting to int: (int)tpk + 1 is signed int32 UB when |tpk| >= 2^31
+    // (NVVM 20 / sm_100 -O3 folds the < 1 check ahead of +1, wrapping INT_MAX+1 to INT_MIN past both clamps).
+    int iptb;
+    float qq;
+    if (!(tpk > -1.0f)) {
+#else  // NAMGPU_KERNEL_GUARDS
     float qq = tpk - truncf(tpk);                 // aint(tpk) subtracted
     int iptb = (int)tpk + 1;                      // int(tpk)+1 (1-based)
 
     // ----------------keeping indices within the table-----------------------
     if (iptb < 1) {
+#endif  // NAMGPU_KERNEL_GUARDS
         iptb = 1;
         qq = 0.0f;
+#ifdef NAMGPU_KERNEL_GUARDS
+    } else if (tpk >= (float)(itbx - 1)) {
+#else  // NAMGPU_KERNEL_GUARDS
     }
     if (iptb >= itbx) {
+#endif  // NAMGPU_KERNEL_GUARDS
         iptb = itbx - 1;
         qq = 0.0f;
+#ifdef NAMGPU_KERNEL_GUARDS
+    } else {
+        qq = tpk - truncf(tpk);                   // aint(tpk) subtracted
+        iptb = (int)tpk + 1;                      // int(tpk)+1 (1-based)
+        if (iptb >= itbx) {
+            iptb = itbx - 1;
+            qq = 0.0f;
+        }
+#else  // NAMGPU_KERNEL_GUARDS
+#endif  // NAMGPU_KERNEL_GUARDS
     }
 
     // ----------------base and scaling factor for thetae---------------------
@@ -73,17 +95,38 @@ __device__ __forceinline__ float bmj_ttblex(
     const float bthk = (bthe10k - bthe00k) * qq + bthe00k;
     const float sthk = (sthe10k - sthe00k) * qq + sthe00k;
     const float tthk = (thesp - bthk) / sthk * rdthex;
+#ifdef NAMGPU_KERNEL_GUARDS
+    // Clamp in float before casting to int (prevents signed int32 overflow UB on extreme tthk / NaN).
+    int ithtb;
+    float pp;
+    if (!(tthk > -1.0f)) {
+#else  // NAMGPU_KERNEL_GUARDS
     float pp = tthk - truncf(tthk);
     int ithtb = (int)tthk + 1;
 
     // ----------------keeping indices within the table-----------------------
     if (ithtb < 1) {
+#endif  // NAMGPU_KERNEL_GUARDS
         ithtb = 1;
         pp = 0.0f;
+#ifdef NAMGPU_KERNEL_GUARDS
+    } else if (tthk >= (float)(jtbx - 1)) {
+#else  // NAMGPU_KERNEL_GUARDS
     }
     if (ithtb >= jtbx) {
+#endif  // NAMGPU_KERNEL_GUARDS
         ithtb = jtbx - 1;
         pp = 0.0f;
+#ifdef NAMGPU_KERNEL_GUARDS
+    } else {
+        pp = tthk - truncf(tthk);
+        ithtb = (int)tthk + 1;
+        if (ithtb >= jtbx) {
+            ithtb = jtbx - 1;
+            pp = 0.0f;
+        }
+#else  // NAMGPU_KERNEL_GUARDS
+#endif  // NAMGPU_KERNEL_GUARDS
     }
 
     // ----------------temperature at four surrounding tt table pts.----------

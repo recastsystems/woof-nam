@@ -60,11 +60,13 @@ SW = ["cldprop", "mcica_subcol", "params", "rswinit", "setcoef", "spcvrtc", "swf
       "table_cldprtb", "table_sflux", "taumol"] + ["taumol%d" % b for b in range(16, 30)]
 KERNELS = (["namgpu/kernels/phys_rrtm_lw_%s.cu" % n for n in LW]
            + ["namgpu/kernels/phys_rrtm_sw_%s.cu" % n for n in SW]
-           + ["namgpu/kernels/rrtm_sw_bands.cuh", "namgpu/kernels/phys_rrtm_lw_rtrnmr_body.cuh"])
+           + ["namgpu/kernels/rrtm_sw_bands.cuh", "namgpu/kernels/phys_rrtm_lw_rtrnmr_body.cuh",
+              "namgpu/kernels/rrtm_lw_rtrnmr_bands.cu", "namgpu/kernels/rrtm_sw_spcvrtc_bands.cuh"])
 WRAPPERS = (["namgpu/physics/rrtm/phys_rrtm_lw_%s.py" % n for n in LW + ["table_avplank"]]
             + ["namgpu/physics/rrtm/phys_rrtm_sw_%s.py" % n for n in SW + ["table_ref"]]
             + ["namgpu/physics/rrtm/lw_core.py", "namgpu/physics/rrtm/sw_seam.py",
-               "namgpu/physics/rrtm/rrtm_lw_ref.py"])
+               "namgpu/physics/rrtm/rrtm_lw_ref.py", "namgpu/physics/rrtm/lw_rtrnmr_bands.py",
+               "namgpu/physics/rrtm/sw_spcvrtc_bands.py"])
 AER_FILES = KERNELS + WRAPPERS
 
 HEADER = (

@@ -31,11 +31,17 @@ def test_every_kernel_file_names_a_forward_file_that_matches_its_sha256():
         assert m, f.name
         src = ROOT / m.group(1)
         want = re.match(r"// Source SHA-256: ([0-9a-f]{64})", head[1]).group(1)
-        assert hashlib.sha256(src.read_bytes()).hexdigest() == want, f"{f.name}: {src.name} changed"
+        # the text the compiler reads with NAMGPU_KERNEL_GUARDS off (namgpu.ad refuses to record with it on)
+        assert _sha_default(src) == want, f"{f.name}: {src.name} changed"
         for line in head[2:]:
             mh = re.match(r"// Inlined header (namgpu/kernels/\S+) SHA-256: ([0-9a-f]{64})", line)
             if mh:
-                assert hashlib.sha256((ROOT / mh.group(1)).read_bytes()).hexdigest() == mh.group(2), f.name
+                assert _sha_default(ROOT / mh.group(1)) == mh.group(2), f.name
+
+
+def _sha_default(path):
+    from namgpu.kernels import default_text
+    return hashlib.sha256(default_text(path.read_bytes().decode("utf-8")).encode("utf-8")).hexdigest()
 
 
 def test_the_thread_window_goes_into_every_reverse_kernel():

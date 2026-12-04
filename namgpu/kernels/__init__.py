@@ -26,7 +26,56 @@ def module(unit: str):
     check_compiler()
     import cupy as cp
     src = (HERE / f"{unit}.cu").read_text()
-    return cp.RawModule(code=src, options=OPTIONS, name_expressions=None)
+    return cp.RawModule(code=src, options=options(), name_expressions=None)
+
+
+#: The opt-in switch of the guarded kernels (experimental, off by default): the BMJ table lookups range-checked in
+#: float before the int conversion (phys_bmj_ttblex, phys_bmj_col_cloudtop, phys_bmj_col_deep_ref) and the guards of
+#: the RRTM short-wave two-stream adding (phys_rrtm_sw_spcvrtc: table index, asymmetry factor, the diffuse
+#: denominators, rd + td <= 1, 1 - r r' kept above its floor). THE BREAKAGE IT IS FOR: on a B200 (sm_100) the
+#: released source crashed at step 0 under NVRTC 13.0.88 (short-wave fluxes of -1.77e9 W/m2, then an illegal address
+#: in the BMJ lookup); NVRTC below 13.5 on 10.x is refused by default (REFUSED_NVRTC_BELOW below), and whether the
+#: unguarded source also holds there under 13.5 has not been run. The guarded code sits in each file as
+#: ``#ifdef NAMGPU_KERNEL_GUARDS`` blocks: with the switch off the compiler reads the released text byte for byte
+#: (default_text below), so the forecast and the adjoint's pins are the released ones. With it on the forecast moves on
+#: healthy cards too (CHANGELOG 0.3.1: on a 3 km nest over 3 h only the top-of-atmosphere short-wave, on the 12 km
+#: parent over 6 h the forecast itself), and namgpu.ad refuses to record (its kernels follow the released text). Only
+#: exactly "1" (surrounding spaces ignored) turns it on.
+KERNEL_GUARDS_ENV = "NAMGPU_KERNEL_GUARDS"
+KERNEL_GUARDS_DEFINE = "NAMGPU_KERNEL_GUARDS"
+
+
+def kernel_guards() -> bool:
+    import os
+    return os.environ.get(KERNEL_GUARDS_ENV, "").strip() == "1"
+
+
+def options() -> tuple:
+    """The NVRTC options of a forward kernel: OPTIONS, plus the guards' define under NAMGPU_KERNEL_GUARDS=1."""
+    return OPTIONS + ((f"-D{KERNEL_GUARDS_DEFINE}",) if kernel_guards() else ())
+
+
+def default_text(text: str) -> str:
+    """A kernel file as the compiler reads it with the guards off: each ``#ifdef NAMGPU_KERNEL_GUARDS`` block
+    replaced by its ``#else`` part. Equal to the released file for every kernel the guards touch (the pins of the
+    generated adjoint kernels are checked against this text)."""
+    out, mode = [], None
+    for ln in text.splitlines(keepends=True):
+        s = ln.strip()
+        if s == f"#ifdef {KERNEL_GUARDS_DEFINE}" and mode is None:
+            mode = "new"
+            continue
+        if s == f"#else  // {KERNEL_GUARDS_DEFINE}" and mode == "new":
+            mode = "old"
+            continue
+        if s == f"#endif  // {KERNEL_GUARDS_DEFINE}" and mode == "old":
+            mode = None
+            continue
+        if mode != "new":
+            out.append(ln)
+    if mode is not None:
+        raise ValueError("an #ifdef NAMGPU_KERNEL_GUARDS block is not closed")
+    return "".join(out)
 
 
 #: One optional launch hook, None in every forecast. namgpu.ad fills it while it records a step:
@@ -232,7 +281,7 @@ def _warm_worker(units, arch):
     for u in units:
         t = time.perf_counter()
         try:
-            cp.RawModule(code=(HERE / f"{u}.cu").read_text(), options=OPTIONS, name_expressions=None).compile()
+            cp.RawModule(code=(HERE / f"{u}.cu").read_text(), options=options(), name_expressions=None).compile()
             out[u] = ("ok", round(time.perf_counter() - t, 2))
         except TypeError as e:
             # CuPy saves the cubin to the cache, then returns the module object; its Cython return type refuses the

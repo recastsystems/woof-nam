@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.3.1
+
+New (experimental, opt-in): gpuwm's PyTorch front runs WOOF-NAM
+- `pip install "recast-woof-nam[torch]"` (gpuwm[torch] 3.0.9 or newer, below 3.1) registers the `woof-nam` engine
+  of `gpuwm.ad.torch` (entry point `gpuwm.ad.torch_engines`): `EngineModel.from_case("woof-nam", ...)` drives the
+  covered suite's step under `torch.autograd`, the forward the engine's own steps, the backward `namgpu.ad.Adjoint`.
+  `python -m namgpu.ad.torch_check RUN_DIR` runs gpuwm's checks of the front on a real nest's restart set and
+  `python -m namgpu.ad.torch_example` learns a planted temperature offset through the step (docs/adjoint.md,
+  "From PyTorch"). Without the extra nothing of PyTorch is imported. It was in the 0.3.0 work and left out because
+  gpuwm 3.0.7 had no `gpuwm.ad.torch`; the per-block tape table of 0.3.0 is kept.
+
+New (experimental, off by default): `NAMGPU_KERNEL_GUARDS=1`
+- Range-checks the BMJ table lookups in float before the conversion to an integer (`phys_bmj_ttblex`,
+  `phys_bmj_col_cloudtop`, `phys_bmj_col_deep_ref`: a temperature-table argument of 2^31 or more, or NaN, wrapped to
+  a negative index once the compiler folded the lower clamp before the `+ 1`) and guards the two-stream adding of the
+  RRTM short-wave (`phys_rrtm_sw_spcvrtc`) against its singular cases. It answers a reported stop of the 12 km run
+  with `CUDA_ERROR_ILLEGAL_ADDRESS` on a compute capability 10.0 card, not reproduced here (no such card was run
+  for this release). With the switch off the compiler
+  reads the 0.3.0 kernel files byte for byte (a CPU test checks their sha256). The adjoint refuses to record with
+  it on. Measured on the plain 3 km nest in the default physics (328 x 330 x 60, GFS 2025-03-14 18Z + 3 h, hourly
+  history), each package in its own environment on gpuwm 3.0.9: with the switch off 0 of 1,956,979,292 history
+  bytes differ from the published 0.3.0 on an RTX 5070 Ti (sm_120) and on an RTX 4090 (sm_89); with it on 952,508
+  (RTX 5070 Ti) and 953,046 (RTX 4090) bytes differ, all in the top-of-atmosphere short-wave fields (RSWTOA,
+  ASWTOA; at most 1.9 and 2.0 W/m2 at +3 h). On the 12 km parent (954 x 835 x 60, native 2025-03-14 12Z, 6 h, an
+  RTX PRO 6000, sm_120) the switch off gives 0 of 25,204,107,761 history bytes different from the published 0.3.0;
+  with it on 4,622,642,094 bytes differ in 588 variables, the forecast itself included (at +6 h temperature by up to
+  6.8 K, wind by up to 9.2 m/s, 2 m temperature by up to 4.7 K). So it changes the forecast on cards where the
+  released kernels run, and stays off by default.
+
+New (experimental, off by default): faster radiation under `NAMGPU_FAST_KERNELS=1`
+- `NAMGPU_FAST_KERNELS=1` also cuts radiation time, with the same bits as the default path:
+  - the long-wave transfer (`rtrnmr`) runs one thread per (column, band) (`kernels/rrtm_lw_rtrnmr_bands.cu`)
+    in place of one thread per column through all 16 bands; a second kernel adds the band accumulators in the
+    released band order from zero. A column with a layer at cloud fraction exactly 1e-6 runs its bands in turn on
+    one thread, as the released kernel does. Not used with per-band heating (`lhlwb`) or under a launch hook
+    (the adjoint and tangent doors keep the default kernels);
+  - the short-wave two-stream solver (`spcvrtc`) runs all 14 bands in one launch
+    (`kernels/rrtm_sw_spcvrtc_bands.cuh`) in place of the 0.3.0 switch's 14 launches, each g-point adding its
+    surface terms into its own slice, then summed in the released g-point order.
+  - Measured: 12 km parent (954 x 835 x 60), 6 h from the native NAM analysis of 2025-03-14 12Z, one RTX 5090,
+    radiation from the run's own timing receipt (19 calls): 67.2 s switch off, 64.0 s with the 0.3.0 switch,
+    50.8 s with this one. The seven hourly histories with the switch on and off are the same word for word as
+    the published 0.3.0 wheel's (`tools/parity_history.py`, 6,301,027,040 elements, 0 different). Tests:
+    `tests/test_lw_rtrnmr_bands_gpu.py`, `tests/test_sw_spcvrtc_bands_gpu.py`. With `NAMGPU_KERNEL_GUARDS=1` as
+    well, the one-launch short-wave compiles the guarded routine, as the default launches do.
+
+Fixed: `woof-nam run` with no 30-arc-second terrain on disk (a README install without `woof-nam fetch-geog`)
+stopped in its start with a traceback from `init-gwd-orog`, after decoding the case, and named no command. It now
+refuses before the start in one line that names the terrain and `woof-nam fetch-geog`. The run also finds the
+terrain where every other door looks: besides `NAMGPU_GEOG` and `~/WPS_GEOG`, under `WPS_GEOG` and the folder a
+plain `gpuwm fetch-geog` stages into, as the README says.
+
+Fixed: the gate-3 verdict's docstring (`namgpu.ad.checks`) said the band passes the forecast's own switches with
+2.2 % at most; on an RTX 4090 the cloudy start's rain over 1 step needs 5.41 % (docs/adjoint.md, "Results").
+
 ## 0.3.0
 
 Fixed: the sdist had no docs/ and no CHANGELOG.md (published 0.2.2 too)

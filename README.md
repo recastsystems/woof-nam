@@ -5,7 +5,7 @@ WOOF-NAM is a GPU port of NOAA/NCEP's North American Mesoscale model (NAM, nam.v
 on one NVIDIA card or on several cards of one machine. NCEP retired the NAM on 2026-11-03 12Z; this
 package keeps the model running.
 
-Distribution name `recast-woof-nam` (on PyPI: `pip install recast-woof-nam`), import name `namgpu`, command `woof-nam`, version 0.3.0.
+Distribution name `recast-woof-nam` (on PyPI: `pip install recast-woof-nam`), import name `namgpu`, command `woof-nam`, version 0.3.1.
 
 ## What it looks like
 
@@ -14,31 +14,31 @@ analysis start, the digital filter, every physics scheme on). The sheets come fr
 MRMS observed reflectivity, WOOF-NAM and the archived operational NAM 12 km forecast of the same cycle, on
 the same map frame and colour scales.
 
-![Composite reflectivity at +24 h: MRMS, WOOF-NAM, archived NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.0/docs/evidence/f024_refc_mrms_woofnam_nam.png)
+![Composite reflectivity at +24 h: MRMS, WOOF-NAM, archived NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.1/docs/evidence/f024_refc_mrms_woofnam_nam.png)
 
 *Composite reflectivity, +24 h, valid 12Z 15 Mar 2025. MRMS | WOOF-NAM | NAM. Like the NAM, WOOF-NAM wraps
 the comma head over the upper Midwest and puts the trailing line west of the observed one; neither model
 has MRMS's second band across Mississippi and Alabama.*
 
-![Composite reflectivity at +12 h: MRMS, WOOF-NAM, archived NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.0/docs/evidence/f012_refc_mrms_woofnam_nam.png)
+![Composite reflectivity at +12 h: MRMS, WOOF-NAM, archived NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.1/docs/evidence/f012_refc_mrms_woofnam_nam.png)
 
 *Composite reflectivity, +12 h, valid 00Z 15 Mar 2025. WOOF-NAM and the NAM put the same curved line with a
 40+ dBZ core over Iowa and Missouri; MRMS has it farther west, over Nebraska and Kansas.*
 
-![Total precipitation at +24 h: WOOF-NAM, archived NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.0/docs/evidence/f024_precip_total_woofnam_nam.png)
+![Total precipitation at +24 h: WOOF-NAM, archived NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.1/docs/evidence/f024_precip_total_woofnam_nam.png)
 
 *Precipitation since the start, +24 h. WOOF-NAM | NAM: the same Pacific coast, upper Midwest and Ohio
 Valley maxima.*
 
-![2 m temperature at +24 h: WOOF-NAM, archived NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.0/docs/evidence/f024_t2_woofnam_nam.png)
+![2 m temperature at +24 h: WOOF-NAM, archived NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.1/docs/evidence/f024_t2_woofnam_nam.png)
 
 *2 m temperature, +24 h. WOOF-NAM | NAM.*
 
-![2 m dewpoint at +24 h, WOOF-NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.0/docs/evidence/f024_d2m_woofnam.png)
+![2 m dewpoint at +24 h, WOOF-NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.1/docs/evidence/f024_d2m_woofnam.png)
 
 *2 m dewpoint, +24 h, one of the maps every `woof-nam run` draws.*
 
-The +12 h sheets and the other maps are in [docs/evidence/](https://github.com/recastsystems/woof-nam/tree/v0.3.0/docs/evidence/).
+The +12 h sheets and the other maps are in [docs/evidence/](https://github.com/recastsystems/woof-nam/tree/v0.3.1/docs/evidence/).
 
 ## What you need
 
@@ -527,7 +527,7 @@ hours): every record we write has NOAA's inventory text and GRIB2 keys and comes
 NOAA's bitmap, below), and the grid section is identical to NOAA's on all five grids. Two things a reader of NOAA's files changes: record numbers count the records in the file,
 so after the first record we leave out (CICE on the lowest model level) ours run behind NOAA's (select by inventory
 text, as `wgrib2 -match` does); and on the flight levels (305-3658 m above sea level) NOAA marks the points below the
-ground missing, where ours carry a value. [docs/nests/COMPATIBILITY.md](https://github.com/recastsystems/woof-nam/blob/v0.3.0/docs/nests/COMPATIBILITY.md) has every record
+ground missing, where ours carry a value. [docs/nests/COMPATIBILITY.md](https://github.com/recastsystems/woof-nam/blob/v0.3.1/docs/nests/COMPATIBILITY.md) has every record
 of every nest.
 
 **Not in the files** (71 records, the same in every hour and cycle, each named in `index.json` with its reason; the four
@@ -698,7 +698,7 @@ From 0.1.3 the door's estimate is 1-4 % above these peaks at 4- and 8-row chunks
 admits nests up to about 490 x 490 points and gives them the largest radiation chunks that fit; `woof-nam doctor`
 prints what the card in hand can run.
 
-**Experimental, off by default: `NAMGPU_FAST_KERNELS=1`.** One switch turns on five faster kernel paths; each
+**Experimental, off by default: `NAMGPU_FAST_KERNELS=1`.** One switch turns on six faster kernel paths; each
 writes the same bits as the default path it replaces:
 - the regional ADV1 (temperature, momentum) and ADV2 (tracer) boundary kernels launch over the boundary strips
   only instead of the whole grid (at 954 x 835 x 60, 1,920,000 threads a launch in place of 48,384,000);
@@ -706,8 +706,14 @@ writes the same bits as the default path it replaces:
   thread in place of eleven;
 - the short-wave optical depths move into plane order with one tiled transpose kernel, and the short-wave chunk
   scratch on the whole-domain memory path is allocated at its first real size;
-- the short-wave `spcvrtc` launches once a spectral band (14 launches) in place of once a g-point (112);
-- long-wave bands 3 and 5 write straight into the radiation chunk's arrays instead of their own and a copy.
+- the short-wave `spcvrtc` runs the 14 spectral bands side by side in one launch in place of once a g-point (112);
+- long-wave bands 3 and 5 write straight into the radiation chunk's arrays instead of their own and a copy;
+- the long-wave transfer (`rtrnmr`) runs one thread per (column, band) in place of one per column through all
+  16 bands, then adds the bands in their released order.
+
+On the 12 km parent (954 x 835 x 60), 6 h from the native NAM analysis of 2025-03-14 12Z on one RTX 5090, the
+run's own timing receipt reads radiation (19 calls) at 50.8 s with the switch on and 67.2 s with it off, and the
+seven hourly histories of the two runs are the same word for word.
 
 Steps recorded by `namgpu.ad` (the adjoint and tangent doors) always take the default kernels. Unset, or any value
 but `1`, every launch is the default one.
@@ -797,8 +803,8 @@ Each nest writes NOAA's nest files (`woof-nam.tHHz.<nest>.hiresfFF.tm00.grib2`) 
 On the 4-card CONUS check (woof-nam 0.2.0, 4 cards of 96 GB, `woof-nam suite --cycle 2026012312 --domains
 12km,conusnest --hours-cap 6`) each CONUS GRIB2 file was public 65-80 s after its history hour was written, and
 writing products beside the run cost the four CONUS ranks about 14 % (9.4-9.7 s per forecast hour) from hour 3 on.
-[docs/nests/RUNNING.md](https://github.com/recastsystems/woof-nam/blob/v0.3.0/docs/nests/RUNNING.md) covers every nest, the fire-weather point, card layouts and the output
-folders; [docs/nests/COMPATIBILITY.md](https://github.com/recastsystems/woof-nam/blob/v0.3.0/docs/nests/COMPATIBILITY.md) compares the files with NOAA's record by record.
+[docs/nests/RUNNING.md](https://github.com/recastsystems/woof-nam/blob/v0.3.1/docs/nests/RUNNING.md) covers every nest, the fire-weather point, card layouts and the output
+folders; [docs/nests/COMPATIBILITY.md](https://github.com/recastsystems/woof-nam/blob/v0.3.1/docs/nests/COMPATIBILITY.md) compares the files with NOAA's record by record.
 
 ## 3 km nests anywhere
 
@@ -830,21 +836,21 @@ Three whole 48 h runs, each 286 x 334 x 60 points at 3 km (1,000 km square), on 
 Most of the door time beyond the forecast goes on the download (GFS 7 min) and on drawing the referee
 sheets. All three runs stayed finite to +48 h.
 
-![Composite reflectivity, MRMS | WOOF-NAM 3 km nest | WOOF-NAM 12 km parent, +6 to +24 h](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.0/docs/nests/conus-parent-refc-f06-f24.png)
+![Composite reflectivity, MRMS | WOOF-NAM 3 km nest | WOOF-NAM 12 km parent, +6 to +24 h](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.1/docs/nests/conus-parent-refc-f06-f24.png)
 
 *Squall line, 2025-03-14 12Z (columns: MRMS, the 3 km nest, the 12 km parent; rows: +6, +12, +18, +24 h). The
 nest draws the overnight line as one continuous band on about the axis MRMS has. The parent has a chain of
 separate cells there. FSS at >= 40 dBZ (40 km window) is 0.24 for the nest and 0.15 for the parent at +18 h.
 Two nest defects are visible from +12 h: echo along the boundary rows, and banded echo ahead of the line.*
 
-![2 m temperature, WOOF-NAM 3 km Japan, +6, +12, +24 and +48 h](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.0/docs/nests/japan-gfs-t2m-f06-f48.png)
+![2 m temperature, WOOF-NAM 3 km Japan, +6, +12, +24 and +48 h](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.1/docs/nests/japan-gfs-t2m-f06-f48.png)
 
 *Japan from GFS, 2026-11-02 18Z. The nest resolves valley, terrain and coastal structure that GFS 0.25 does
 not have. Against 17-28 Japanese METARs, its 2 m temperature RMSE is 1.57, 1.93 and 1.82 C at +6, +12 and
 +24 h (GFS: 1.42, 2.28, 2.50) and 1.40 C at +48 h (GFS 0.97). Its 2 m dewpoint over interior Honshu is too dry
 (-1.35 C at +48 h).*
 
-![ECMWF IFS 0.25 analysis | WOOF-NAM 3 km | ECMWF IFS 0.25 forecast, 2 m T, 2 m dewpoint, 10 m wind, MSLP and 6 h precipitation](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.0/docs/nests/europe-ifs-sheets-f12-f48.png)
+![ECMWF IFS 0.25 analysis | WOOF-NAM 3 km | ECMWF IFS 0.25 forecast, 2 m T, 2 m dewpoint, 10 m wind, MSLP and 6 h precipitation](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.1/docs/nests/europe-ifs-sheets-f12-f48.png)
 
 *Southern Germany and the Alps from IFS 0.1, 2026-11-02 12Z (columns: the IFS analysis, the 3 km nest, the
 IFS forecast). Against 139-147 METARs, the nest's 10 m wind matches IFS (lower RMSE at 9 of 12 leads). Its
@@ -962,12 +968,12 @@ On the first step after a move, the window-mean surface-pressure tendency is 5-9
 It is back to 1.1-1.7x within the hour. Vertical motion along the old edge and in the new strip stays at its
 level before the move, and no waves spread inward from the old edge.
 
-![Typhoon Ampil, WOOF-NAM 3 km moving nest at +48 h: composite reflectivity, MSLP, every window with the best track, track and pressure error](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.0/docs/nests/ampil-follow-f48.png)
+![Typhoon Ampil, WOOF-NAM 3 km moving nest at +48 h: composite reflectivity, MSLP, every window with the best track, track and pressure error](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.1/docs/nests/ampil-follow-f48.png)
 
 *Typhoon Ampil from GFS, 2024-08-15 12Z, +48 h. The window moved four times (+6, +18, +30 and +42 h). At +48 h
 the storm and its rain shield are near the centre of the window.*
 
-![Ampil track and central pressure: best track, two moving nests and two static nests](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.0/docs/nests/ampil-follow-vs-static-track.png)
+![Ampil track and central pressure: best track, two moving nests and two static nests](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.1/docs/nests/ampil-follow-vs-static-track.png)
 
 *Ampil track and central pressure every 6 h. The static nest centred on the storm at the start loses it at
 +30 h; from then on its pressure minimum is on the window edge (1004 hPa at +48 h). The static nest centred near
@@ -1033,12 +1039,18 @@ for) covers WOOF-NAM's default NAM suite without convection: RRTM, MYJ, Noah, Fe
 or off; BMJ is refused by name, so its forecast runs with `convection=none`. It is offered on CUDA compute
 capability 12.0 and 8.9 and refused by name below that. Asked for without that name, the NAM suite is refused,
 naming each scheme. A forecast that does not call them runs exactly as before. What is differentiated, held and
-approximated, and what the checks found: [docs/adjoint.md](https://github.com/recastsystems/woof-nam/blob/v0.3.0/docs/adjoint.md).
+approximated, and what the checks found: [docs/adjoint.md](https://github.com/recastsystems/woof-nam/blob/v0.3.1/docs/adjoint.md).
 
 ```
 woof-nam adjoint-test                                            # built-in 32x32x60 test state, no download
 woof-nam sensitivity --steps 6 --measure 'T:12:20,12:20,55:60' --out sens
 ```
+
+From PyTorch (experimental, opt-in): `pip install "recast-woof-nam[torch]"` installs gpuwm's PyTorch front with
+the `woof-nam` engine, so `gpuwm.ad.torch.EngineModel.from_case("woof-nam", ...)` runs the covered suite's step
+under `torch.autograd` (forward the engine's own steps, backward `namgpu.ad.Adjoint`), and
+`python -m namgpu.ad.torch_check RUN_DIR` runs the front's checks on a real nest's restart set
+([docs/adjoint.md](https://github.com/recastsystems/woof-nam/blob/v0.3.1/docs/adjoint.md), "From PyTorch").
 
 ## Layout
 
@@ -1059,7 +1071,7 @@ CONTRACT.md        array layout, step order, kernel convention, done rule
 ## Known gaps
 
 - **NOAA's nests:** the five NAM nests run as NCEP's rows (`woof-nam nest --ncep-nest`, and `woof-nam suite`
-  for a whole cycle; [docs/nests/RUNNING.md](https://github.com/recastsystems/woof-nam/blob/v0.3.0/docs/nests/RUNNING.md)). Each nest takes its start and boundaries from
+  for a whole cycle; [docs/nests/RUNNING.md](https://github.com/recastsystems/woof-nam/blob/v0.3.1/docs/nests/RUNNING.md)). Each nest takes its start and boundaries from
   the 12 km run's hourly history, not from NCEP's in-executable coupling, and the fire-weather nest from the 12 km run
   rather than from the 3 km nest. In the nest files, flight-level records carry values below the ground where NOAA's
   are missing, and cloud ice is not written (71 records in all, docs/nests/COMPATIBILITY.md).

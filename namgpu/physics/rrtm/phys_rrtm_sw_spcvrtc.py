@@ -118,7 +118,7 @@ def _band_module():
         raise RuntimeError("Cannot identify the single-g-point shortwave entry")
     source = source.replace(entry, "__device__ __noinline__ void swc_one_gpoint(")
     header = Path(__file__).resolve().parents[2] / "kernels" / "rrtm_sw_spcvrtc_band.cuh"
-    return cp.RawModule(code=source + "\n" + header.read_text(), options=kernels.OPTIONS)
+    return cp.RawModule(code=source + "\n" + header.read_text(), options=kernels.options())
 
 
 def spcvrtc(inp: dict, out: dict, gpoint, band, exp_tbl, sfluxzen, stream=None, packed_depths=None) -> dict:

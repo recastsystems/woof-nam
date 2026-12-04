@@ -74,7 +74,7 @@ def _kernel_no_shallow():
     if _NOSHAL is None:
         import cupy as cp
         src = (kernels.HERE / f"{UNIT.replace('-', '_')}.cu").read_text()
-        _NOSHAL = cp.RawModule(code=src, options=kernels.OPTIONS + ("-DBMJ_NO_SHALLOW",)).get_function(KERNEL)
+        _NOSHAL = cp.RawModule(code=src, options=kernels.options() + ("-DBMJ_NO_SHALLOW",)).get_function(KERNEL)
     return _NOSHAL
 
 

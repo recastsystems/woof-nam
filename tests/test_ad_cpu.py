@@ -312,6 +312,58 @@ def test_boundary_read_adjoint_registered_and_missing_boco_refused_before_record
         assert refused(ctx(1152, concurrent_parent=True), 5000) is None
 
 
+def test_torch_front_entry_point_names_the_adapter_and_imports_nothing_heavy():
+    py = (ROOT / "pyproject.toml").read_text(encoding="utf-8") if (ROOT / "pyproject.toml").exists() else ""
+    if py:
+        assert '[project.entry-points."gpuwm.ad.torch_engines"]' in py
+        assert 'woof-nam = "namgpu.ad.torch_adapter:adapter"' in py
+        assert 'torch = ["gpuwm[torch]>=3.0.9,<3.1"]' in py
+    env = dict(os.environ)
+    if os.environ.get("WOOF_NAM_TEST_INSTALLED") != "1":
+        env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+    code = ("import sys, namgpu.ad.torch_adapter as t, namgpu.ad.torch_check as c; "
+            "assert callable(t.adapter) and 'synthetic' in t.CASES and callable(t.from_restart) and callable(c.main); "
+            "print([m for m in sys.modules if m.split('.')[0] in ('torch', 'cupy')])")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
+    assert out.returncode == 0 and out.stdout.strip() == "[]", (out.stdout, out.stderr)
+
+
+def test_torch_check_door_refuses_a_folder_without_a_restart_set():
+    import tempfile
+    tmp_path = tempfile.mkdtemp(prefix="woof-nam-torch-check-")   # run as a script by the public CI: no fixtures
+    env = dict(os.environ)
+    if os.environ.get("WOOF_NAM_TEST_INSTALLED") != "1":
+        env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+    out = subprocess.run([sys.executable, "-m", "namgpu.ad.torch_check", "--help"], capture_output=True, text=True,
+                         env=env)
+    assert out.returncode == 0 and "RUN_DIR" in out.stdout.upper(), out.stdout
+    out = subprocess.run([sys.executable, "-m", "namgpu.ad.torch_check", str(tmp_path)], capture_output=True,
+                         text=True, env=env)
+    # refused by name either way: no front installed here, or no restart set in the folder
+    assert out.returncode == 2 and "refused" in out.stderr, (out.returncode, out.stderr)
+
+
+def test_torch_front_finite_differences_move_only_fields_the_step_survives():
+    # gpuwm's front check (python -m gpuwm.ad.torch.check --engine woof-nam) moves the adapter's fd_fields by a tenth
+    # of their spread; with none named it moved every input and the built-in state stopped in the radiation
+    # ("qc must be finite and non-negative", 6,181 negative values)
+    env = dict(os.environ)
+    if os.environ.get("WOOF_NAM_TEST_INSTALLED") != "1":
+        env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+    code = ("import namgpu.ad.torch_adapter as t\n"
+            "try:\n    a = t.adapter()\nexcept ImportError:\n    print('no-front'); raise SystemExit(0)\n"
+            "print(','.join(a.fd_fields)); print(','.join(a.fields))")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
+    assert out.returncode == 0, out.stderr
+    lines = out.stdout.split()
+    from namgpu.ad import torch_adapter as t
+    assert getattr(t, "FD_FIELDS", None) == ("T", "U", "V")
+    if lines == ["no-front"]:                   # gpuwm's front not installed (the public CI): the table alone
+        return
+    fd, fields = lines[0].split(","), lines[1].split(",")
+    assert fd == ["T", "U", "V"] and set(fd) <= set(fields), (fd, fields)
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in list(globals().items()):

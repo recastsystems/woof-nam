@@ -229,6 +229,48 @@ held, passed in the earlier runs on an RTX PRO 6000 and an RTX 5070 Ti (gpuwm 3.
 Long windows keep `--checkpoints` saved states and recompute the rest (the schedule is `gpuwm.ad.revolve`,
 the fewest recomputed steps for that many states).
 
+### From PyTorch (experimental, opt-in)
+
+gpuwm's PyTorch front (`gpuwm.ad.torch`) drives the WOOF-NAM step under `torch.autograd`: the forward is the
+engine's own steps and the backward is `namgpu.ad.Adjoint`, for the covered suite (the NAM suite is refused as at
+the two doors). It needs PyTorch and gpuwm 3.0.9 or newer, below 3.1, on CUDA 13; the extra `torch` installs them.
+Nothing of PyTorch is imported unless the front asks for the `woof-nam` engine, so a forecast, and the two doors,
+run as before.
+
+```
+pip install "recast-woof-nam[torch]"
+python -m gpuwm.ad.torch.check --engine woof-nam --case synthetic --steps 1     # the front's checks, built-in state
+python -m namgpu.ad.torch_check runs/realclear --steps 1 --json torch.json      # the same checks on a real restart set
+python -m namgpu.ad.torch_example                                                # a parameter learned through the step
+```
+
+```python
+import os
+os.environ["NAMGPU_MEMORY_PATH"] = "full"            # as the doors set it
+from gpuwm.ad.torch import EngineModel
+model = EngineModel.from_case("woof-nam", "synthetic", inputs=("T",), steps=1)
+```
+
+`python -m namgpu.ad.torch_check RUN_DIR` takes a run folder that `woof-nam nest ... --restart-every` wrote with
+`NAMGPU_CONFIG_SET` set to the covered suite (the commands of "From a real forecast" above) and runs gpuwm's own
+checks of the front (`gpuwm.ad.torch.check.adapter_check`) on its newest restart set: the front's forward against
+the engine's own steps from the same start, its gradient against `namgpu.ad.Adjoint.gradient` for the same weights,
+two backward passes, a zero weight, and linearity in the weights. It exits 0 when every check holds, 1 when one
+does not, and 2 when the front is not installed or the run is refused, saying why. `--restart NAME` picks another
+restart set, `--steps 1,6` more windows, `--slots N` checkpointing. `NAMGPU_CONFIG_SET` stays set as it was for the
+run: the restart set does not record it, and without it the run is refused.
+
+Measured (3 Dec, RTX 5070 Ti, sm_120; torch 2.15.0 for CUDA 13.2, gpuwm 3.0.9): on the clear real start (28 x 33 x
+60, made by `woof-nam nest` as above) over 1 step, the front's forward equals the engine's own steps (0 bytes), its
+gradient equals `namgpu.ad.Adjoint.gradient` for the same weights (0 bytes), two backward passes give the same
+bytes, a zero weight gives exactly zero, and the backward pass is linear in its weights to 2.6e-15; `torch_check`
+exits 0 in 197 s with a card peak of 8,558 MiB. `python -m gpuwm.ad.torch.check --engine woof-nam --case synthetic
+--steps 1` holds the same checks on the built-in state (0 bytes each, linear to 3.4e-14) and exits 0. The front's
+own finite-difference row moves temperature and wind only (`fd_fields`): moisture and cloud moved by a tenth of
+their spread leave their physical range, and the radiation refuses the step. That row is printed and not judged;
+on these two states it is far from 1 (0.84, -5.3 and -31 on the real start; -0.017, -0.13 and 0.72 on the built-in
+one), so it says nothing about the gradient: `woof-nam adjoint-test` is the finite-difference check.
+
 ## What is differentiated, held or approximated
 
 - **Hand-written adjoints of every kernel the covered step launches** (110 forward kernels in six families:
@@ -793,6 +835,12 @@ fails T, PD, Q, STC and the whole state over 1 step, and the whole state and Q o
 forecast and the released 0.2.2's own process, byte for byte. The clear start and the built-in state pass on
 the same card. gpuwm 3.0.7, and gpuwm 3.0.8 with no memory caps, give the same numbers to the last digit. So a
 rain gradient on a cloudy start is not shown to agree with the forecast on every card.
+On an RTX 5070 Ti (16 GB, sm_120), recast-woof-nam 0.3.1 with gpuwm 3.0.9, the cloudy start made again by
+`woof-nam nest` as in "From a real forecast", default derivative, 1 step: `adjoint-test` exits 0 (236 s, card
+peak 5,002 MiB). Rain along the smooth direction is not judgeable there (+3.53, +9.09, +5.18, +3.82, -5.49, -5.83,
+-6.91 and -11.24 % of the summed terms at the eight sizes); the classifier fails the whole state, Q and surface
+potential temperature along the smooth direction and soil temperature point by point, none gross; gates 1, 2 and 4
+and the checkpoints hold (recorded against plain 0 bytes, repeat 0 bytes).
 
 So, in the table above (RTX 5070 Ti): with the gate's response (smooth weights on every field and level), the
 default (held) gradient matches the

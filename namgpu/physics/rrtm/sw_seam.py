@@ -367,8 +367,14 @@ def spcvrtc(ctx, ch, cstart, nc):
             exp_tbl = cp.asarray(m.build_exp_tbl())
             ctx.tables["rrtm_sw_exp_tbl"] = exp_tbl
         out = m.alloc_outputs(nlay, 1, nc)
-    m.spcvrtc(inp, out, lambda jg: (tg[jg - 1], tr[jg - 1]), lambda ib: {n: a[ib - 1] for n, a in opt.items()},
-              exp_tbl, sz, stream=ctx.stream, packed_depths=_packed_depths(tg, tr))
+    if _packed_depths(tg, tr) is not None:
+        # NAMGPU_FAST_KERNELS=1 (experimental): the 14 bands side by side in one launch, the released words
+        # (sw_spcvrtc_bands; tests/test_sw_spcvrtc_bands_gpu.py)
+        from namgpu.physics.rrtm import sw_spcvrtc_bands as swb
+        swb.run(inp, out, tg, tr, opt, exp_tbl, sz, stream=ctx.stream)
+    else:
+        m.spcvrtc(inp, out, lambda jg: (tg[jg - 1], tr[jg - 1]), lambda ib: {n: a[ib - 1] for n, a in opt.items()},
+                  exp_tbl, sz, stream=ctx.stream)
     with ctx.stream:
         for n in ("fxupc", "fxdnc", "fxup0", "fxdn0"):
             ch[n][...] = out[n].reshape(NBDSW, nlp1, nc).transpose(2, 1, 0)

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "recast-woof-nam"
-version = "0.3.0"
+version = "0.3.1"
 description = "GPU port of the NOAA/NCEP NAM (NMMB dynamics + NAM physics) 12 km CONUS parent"
 readme = "README.md"
 license = "Apache-2.0"
@@ -38,9 +38,16 @@ Repository = "https://github.com/recastsystems/woof-nam"
 [project.optional-dependencies]
 # TEMPO in the NMMB microphysics slot (NAMGPU_MP=tempo) runs gpuwm-hex's column kernel and tables
 modern = ["gpuwm-hex>=0.5.0"]
+# gpuwm's PyTorch front (gpuwm.ad.torch, experimental) on CUDA 13: PyTorch and the gpuwm that carries the front
+torch = ["gpuwm[torch]>=3.0.9,<3.1"]
 
 [project.scripts]
 woof-nam = "namgpu.cli:main"
+
+# gpuwm PyTorch front (gpuwm.ad.torch, experimental): the woof-nam engine for torch.autograd. Read only
+# when that front is asked for the woof-nam engine; PyTorch is not a dependency of woof-nam.
+[project.entry-points."gpuwm.ad.torch_engines"]
+woof-nam = "namgpu.ad.torch_adapter:adapter"
 
 [tool.setuptools.packages.find]
 include = ["namgpu*"]

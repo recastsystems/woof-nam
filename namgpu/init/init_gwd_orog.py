@@ -170,34 +170,49 @@ def dem_from_wps_tiles(tile_dir, workers=32):
     return np.ascontiguousarray(np.roll(south_first[::-1], ISRC // 2, axis=1))
 
 
-def default_dem(ctx):
-    """Find the 30-arcsec terrain for the run: NAMGPU_GWD_DEM (raw NPS big-endian file) if set, else the
-    WPS GMTED2010 tile set under NAMGPU_GEOG (else ~/WPS_GEOG), assembled once and
-    cached next to it as gwd_dem_30s.npy. Returns a cupy int16 [JSRC, ISRC]."""
-    import cupy as cp
+def terrain_source():
+    """Where the run's 30-arcsec terrain comes from: ("raw", path) for NAMGPU_GWD_DEM (a raw NPS big-endian file),
+    else ("tiles", folder) for the WPS GMTED2010 tile set under the geography folders every other door searches
+    (static_build.geog_roots: NAMGPU_GEOG, WPS_GEOG, ~/WPS_GEOG, the folder a plain `gpuwm fetch-geog` stages into).
+    THE BREAKAGE: the 12 km `woof-nam run` looked under NAMGPU_GEOG and ~/WPS_GEOG only, and with no terrain it
+    stopped in init-gwd-orog with a traceback, after the decode and the start, naming no command (a README install
+    without `woof-nam fetch-geog`, 4 Dec 2026). Raises static_build.GeogMissing, one line naming the command."""
     from pathlib import Path
+
+    from namgpu.init import static_build as sb
 
     raw = os.environ.get("NAMGPU_GWD_DEM")
     if raw:
-        return load_gwd_dem(raw)
-    roots = [Path(os.environ["NAMGPU_GEOG"])] if os.environ.get("NAMGPU_GEOG") else []
-    roots += [Path.home() / "WPS_GEOG"]
+        return "raw", raw
+    roots = sb.geog_roots()
     for r in roots:
-        tiles = r / "topo_gmted2010_30s"
+        tiles = Path(r) / sb.TERRAIN
         if (tiles / "index").is_file():
-            cache = r / "gwd_dem_30s.npy"
-            if cache.is_file():
-                host = np.load(cache)
-            else:
-                host = dem_from_wps_tiles(tiles)
-                try:
-                    np.save(cache, host)
-                except OSError:
-                    pass
-            print(f"{UNIT}: 30-arcsec terrain from {tiles} (GMTED2010)", flush=True)
-            return cp.asarray(host)
-    raise RuntimeError(f"{UNIT}: no 30-arcsec terrain: set NAMGPU_GWD_DEM (NPS raw file) or put the WPS "
-                       f"topo_gmted2010_30s tiles under NAMGPU_GEOG (looked in {[str(r) for r in roots]})")
+            return "tiles", tiles
+    raise sb.GeogMissing(f"{UNIT}: " + sb.missing_message([sb.TERRAIN], roots, reader="every run"), [sb.TERRAIN])
+
+
+def default_dem(ctx):
+    """Find the 30-arcsec terrain for the run (terrain_source): NAMGPU_GWD_DEM (raw NPS big-endian file) if set,
+    else the WPS GMTED2010 tile set, assembled once and cached next to it as gwd_dem_30s.npy.
+    Returns a cupy int16 [JSRC, ISRC]."""
+    import cupy as cp
+
+    kind, src = terrain_source()
+    if kind == "raw":
+        return load_gwd_dem(src)
+    tiles = src
+    cache = tiles.parent / "gwd_dem_30s.npy"
+    if cache.is_file():
+        host = np.load(cache)
+    else:
+        host = dem_from_wps_tiles(tiles)
+        try:
+            np.save(cache, host)
+        except OSError:
+            pass
+    print(f"{UNIT}: 30-arcsec terrain from {tiles} (GMTED2010)", flush=True)
+    return cp.asarray(host)
 
 
 def origin_tolerance(cfg) -> float:

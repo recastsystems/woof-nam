@@ -64,8 +64,17 @@
 //   ftind = zb/(bpade+zb); itind = ftind*NTBMX + 0.5 (truncated); exp_tbl(itind)   (no clamp)
 __device__ __forceinline__ float swc_lut_raw(float zb, const float* __restrict__ tbl)
 {
+#ifdef NAMGPU_KERNEL_GUARDS
+    if (!(zb >= 0.0f)) return tbl[0];
+#else  // NAMGPU_KERNEL_GUARDS
+#endif  // NAMGPU_KERNEL_GUARDS
     const float ftind = zb / (SWC_BPADE + zb);
+#ifdef NAMGPU_KERNEL_GUARDS
+    int itind = (int)(ftind * (float)SWC_NTBMX + 0.5f);
+    itind = max(0, min(SWC_NTBMX, itind));
+#else  // NAMGPU_KERNEL_GUARDS
     const int itind = (int)(ftind * (float)SWC_NTBMX + 0.5f);
+#endif  // NAMGPU_KERNEL_GUARDS
     return tbl[itind];
 }
 
@@ -166,9 +175,24 @@ __device__ __forceinline__ void swc_layer_rt(float ztau1, float zssaw, float zss
             rb = fmaxf(0.0f, fminf(1.0f, (zr1 * zexp1 - zr2 * zexm1 - zr3 * zexm2) * zden1));
             tb = fmaxf(0.0f, fminf(1.0f, zexm2 * (1.0f - (zt1 * zexp1 - zt2 * zexm1 - zt3 * zexp2) * zden1)));
         }
+#ifdef NAMGPU_KERNEL_GUARDS
+        const float zden1d_den = ze1r45 * zrkg1;
+        if (fabsf(zden1d_den) <= SWC_EPS1 * SWC_EPS1) {
+            rd = SWC_EPS1;
+            td = zexm1;
+        } else {
+            const float zden1d = zr4 / zden1d_den;
+            rd = fmaxf(0.0f, fminf(1.0f, zgam2 * (zexp1 - zexm1) * zden1d));
+            td = fmaxf(0.0f, fminf(1.0f, zrk2 * zden1d));
+        }
+        if (rd + td > 1.0f) {
+            td = fmaxf(0.0f, 1.0f - rd);
+        }
+#else  // NAMGPU_KERNEL_GUARDS
         const float zden1d = zr4 / (ze1r45 * zrkg1);
         rd = fmaxf(0.0f, fminf(1.0f, zgam2 * (zexp1 - zexm1) * zden1d));
         td = fmaxf(0.0f, fminf(1.0f, zrk2 * zden1d));
+#endif  // NAMGPU_KERNEL_GUARDS
     }
 }
 
@@ -185,12 +209,27 @@ __device__ void swc_swflux(const float* zrefb, const float* zrefd, const float* 
     zrupb[1] = zrefb[1];
     zrupd[1] = zrefd[1];
 
+#ifdef NAMGPU_KERNEL_GUARDS
+    // pass from bottom to top (guard 1 - r*r' > SWC_EPS1 so FP32 rounding near 1 never flips sign)
+#else  // NAMGPU_KERNEL_GUARDS
     // pass from bottom to top
+#endif  // NAMGPU_KERNEL_GUARDS
     for (int k = 1; k <= nlay; ++k) {
         const int kp = k + 1;
+#ifdef NAMGPU_KERNEL_GUARDS
+        const float zden0 = 1.0f - zrupd[k] * zrefd[kp];
+        const float zden1 = 1.0f / (zden0 > SWC_EPS1 ? zden0 : SWC_EPS1);
+#else  // NAMGPU_KERNEL_GUARDS
         const float zden1 = 1.0f / (1.0f - zrupd[k] * zrefd[kp]);
+#endif  // NAMGPU_KERNEL_GUARDS
         zrupb[kp] = zrefb[kp] + (ztrad[kp] * ((ztrab[kp] - zldbt[kp]) * zrupd[k] + zldbt[kp] * zrupb[k])) * zden1;
+#ifdef NAMGPU_KERNEL_GUARDS
+        float ru = zrefd[kp] + ztrad[kp] * ztrad[kp] * zrupd[k] * zden1;
+        if (ru > SWC_ONEMINUS) ru = SWC_ONEMINUS;
+        zrupd[kp] = ru;
+#else  // NAMGPU_KERNEL_GUARDS
         zrupd[kp] = zrefd[kp] + ztrad[kp] * ztrad[kp] * zrupd[k] * zden1;
+#endif  // NAMGPU_KERNEL_GUARDS
     }
 
     // upper boundary conditions
@@ -201,14 +240,30 @@ __device__ void swc_swflux(const float* zrefb, const float* zrefd, const float* 
 
     // pass from top to bottom
     for (int k = nlay; k >= 2; --k) {
+#ifdef NAMGPU_KERNEL_GUARDS
+        const float zden0 = 1.0f - zrefd[k] * zrdnd[k];
+        const float zden1 = 1.0f / (zden0 > SWC_EPS1 ? zden0 : SWC_EPS1);
+#else  // NAMGPU_KERNEL_GUARDS
         const float zden1 = 1.0f / (1.0f - zrefd[k] * zrdnd[k]);
+#endif  // NAMGPU_KERNEL_GUARDS
         ztdn[k - 1] = ztdbt[k] * ztrab[k] + (ztrad[k] * ((ztdn[k] - ztdbt[k]) + ztdbt[k] * zrefb[k] * zrdnd[k])) * zden1;
+#ifdef NAMGPU_KERNEL_GUARDS
+        float rd = zrefd[k] + ztrad[k] * ztrad[k] * zrdnd[k] * zden1;
+        if (rd > SWC_ONEMINUS) rd = SWC_ONEMINUS;
+        zrdnd[k - 1] = rd;
+#else  // NAMGPU_KERNEL_GUARDS
         zrdnd[k - 1] = zrefd[k] + ztrad[k] * ztrad[k] * zrdnd[k] * zden1;
+#endif  // NAMGPU_KERNEL_GUARDS
     }
 
     // up and down-welling fluxes at levels
     for (int k = 1; k <= nlp1; ++k) {
+#ifdef NAMGPU_KERNEL_GUARDS
+        const float zden0 = 1.0f - zrdnd[k] * zrupd[k];
+        const float zden1 = 1.0f / (zden0 > SWC_EPS1 ? zden0 : SWC_EPS1);
+#else  // NAMGPU_KERNEL_GUARDS
         const float zden1 = 1.0f / (1.0f - zrdnd[k] * zrupd[k]);
+#endif  // NAMGPU_KERNEL_GUARDS
         zfu[k] = (ztdbt[k] * zrupb[k] + (ztdn[k] - ztdbt[k]) * zrupd[k]) * zden1;
         zfd[k] = ztdbt[k] + (ztdn[k] - ztdbt[k] + ztdbt[k] * zrupb[k] * zrdnd[k]) * zden1;
     }
@@ -328,7 +383,11 @@ extern "C" __global__ void phys_rrtm_sw_spcvrtc(
             const float zssa0 = tr + ta * sa;
             const float zasy0 = ya * sa * ta;
             const float zssaw = fminf(SWC_ONEMINUS, zssa0 / ztau0);
+#ifdef NAMGPU_KERNEL_GUARDS
+            const float zasyw = fmaxf(-SWC_ONEMINUS, fminf(SWC_ONEMINUS, zasy0 / fmaxf(SWC_FTINY, zssa0)));
+#else  // NAMGPU_KERNEL_GUARDS
             const float zasyw = zasy0 / fmaxf(SWC_FTINY, zssa0);
+#endif  // NAMGPU_KERNEL_GUARDS
 
             // saving clear-sky quantities for later total-sky usage
             ztaus[k] = ztau0;
@@ -407,7 +466,11 @@ extern "C" __global__ void phys_rrtm_sw_spcvrtc(
                     const float zssa0 = zssas[k] + ssacw[q];
                     const float zasy0 = zasys[k] + asycw[q];
                     const float zssaw = fminf(SWC_ONEMINUS, zssa0 / ztau0);
+#ifdef NAMGPU_KERNEL_GUARDS
+                    const float zasyw = fmaxf(-SWC_ONEMINUS, fminf(SWC_ONEMINUS, zasy0 / fmaxf(SWC_FTINY, zssa0)));
+#else  // NAMGPU_KERNEL_GUARDS
                     const float zasyw = zasy0 / fmaxf(SWC_FTINY, zssa0);
+#endif  // NAMGPU_KERNEL_GUARDS
 
                     // delta scaling for total-sky condition
                     const float za1s = zasyw * zasyw;

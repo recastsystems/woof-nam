@@ -85,15 +85,35 @@ __device__ __forceinline__ float bmj_ttblex_dr(
 {
     const float pk = prsmid;
     const float tpk = (pk - plx) * rdpx;
+#ifdef NAMGPU_KERNEL_GUARDS
+    int iptb;
+    float qq;
+    if (!(tpk > -1.0f)) {
+#else  // NAMGPU_KERNEL_GUARDS
     float qq = tpk - truncf(tpk);
     int iptb = (int)tpk + 1;
     if (iptb < 1) {
+#endif  // NAMGPU_KERNEL_GUARDS
         iptb = 1;
         qq = 0.0f;
+#ifdef NAMGPU_KERNEL_GUARDS
+    } else if (tpk >= (float)(itbx - 1)) {
+#else  // NAMGPU_KERNEL_GUARDS
     }
     if (iptb >= itbx) {
+#endif  // NAMGPU_KERNEL_GUARDS
         iptb = itbx - 1;
         qq = 0.0f;
+#ifdef NAMGPU_KERNEL_GUARDS
+    } else {
+        qq = tpk - truncf(tpk);
+        iptb = (int)tpk + 1;
+        if (iptb >= itbx) {
+            iptb = itbx - 1;
+            qq = 0.0f;
+        }
+#else  // NAMGPU_KERNEL_GUARDS
+#endif  // NAMGPU_KERNEL_GUARDS
     }
     const float bthe00k = the0[iptb - 1];
     const float sthe00k = sthe[iptb - 1];
@@ -102,15 +122,35 @@ __device__ __forceinline__ float bmj_ttblex_dr(
     const float bthk = (bthe10k - bthe00k) * qq + bthe00k;
     const float sthk = (sthe10k - sthe00k) * qq + sthe00k;
     const float tthk = (thesp - bthk) / sthk * rdthex;
+#ifdef NAMGPU_KERNEL_GUARDS
+    int ithtb;
+    float pp;
+    if (!(tthk > -1.0f)) {
+#else  // NAMGPU_KERNEL_GUARDS
     float pp = tthk - truncf(tthk);
     int ithtb = (int)tthk + 1;
     if (ithtb < 1) {
+#endif  // NAMGPU_KERNEL_GUARDS
         ithtb = 1;
         pp = 0.0f;
+#ifdef NAMGPU_KERNEL_GUARDS
+    } else if (tthk >= (float)(jtbx - 1)) {
+#else  // NAMGPU_KERNEL_GUARDS
     }
     if (ithtb >= jtbx) {
+#endif  // NAMGPU_KERNEL_GUARDS
         ithtb = jtbx - 1;
         pp = 0.0f;
+#ifdef NAMGPU_KERNEL_GUARDS
+    } else {
+        pp = tthk - truncf(tthk);
+        ithtb = (int)tthk + 1;
+        if (ithtb >= jtbx) {
+            ithtb = jtbx - 1;
+            pp = 0.0f;
+        }
+#else  // NAMGPU_KERNEL_GUARDS
+#endif  // NAMGPU_KERNEL_GUARDS
     }
     const float t00k = ttbl[(size_t)(iptb - 1) * jtbx + (ithtb - 1)];
     const float t10k = ttbl[(size_t)(iptb - 1) * jtbx + (ithtb)];

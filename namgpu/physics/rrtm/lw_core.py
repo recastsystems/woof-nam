@@ -289,6 +289,23 @@ def seam(ctx, s, nlay: int, nlp1: int, jc: int, im: int, lhlw0=False, lhlwb=Fals
     t["htr"] = _scr(ctx, "pt_htr", (nlay, jc, im))
     t["htrcl"] = _scr(ctx, "pt_htrcl", (nlay, jc, im))
     t["htrb"] = _scr(ctx, "pt_htrb", (NBANDS, nlay, jc, im))
+    from namgpu import kernels
+    if kernels.fast_kernels() and kernels.LAUNCH_HOOK is None and not lhlwb:
+        # NAMGPU_FAST_KERNELS=1 (experimental): rtrnmr over (column, band), the released words (lw_rtrnmr_bands);
+        # its band accumulators sit in the chunk's shared g-point workspace past the pair when it has room
+        from namgpu.physics.rrtm import lw_rtrnmr_bands as rtb
+        npart = rtb.part_floats(nlay, jc, im)
+        if ws is not None and ws.size >= 2 * npair + npart:
+            part = ws[2 * npair:2 * npair + npart]
+        else:
+            part = _scr(ctx, "rtb_part", (npart,))
+        rtb.run(semiss=s["lwrad_semiss"], secdif=s["lwrad_secdiff"], delp=s["lwrad_delp"],
+                cldfrc=s["lwrad_cldfrc"], taucld=cp.ascontiguousarray(taucld.reshape(NBANDS, nlay, jc, im)),
+                tautot=taug, fracs=fracs, pklay=sc["pklay"], pklev=sc["pklev"],
+                tables=rtrnmr._device_tables(ctx), out=t, nlay=nlay,
+                heatfac=float(rtrnmr.heatfac_value()), fluxfac=float(rtrnmr.fluxfac_value()),
+                lhlw0=lhlw0, part=part, stream=ctx.stream)
+        return t
     rtrnmr.rtrnmr(semiss=s["lwrad_semiss"], secdif=s["lwrad_secdiff"], delp=s["lwrad_delp"],
                   cldfrc=s["lwrad_cldfrc"], taucld=cp.ascontiguousarray(taucld.reshape(NBANDS, nlay, jc, im)),
                   tautot=taug, fracs=fracs, pklay=sc["pklay"], pklev=sc["pklev"],

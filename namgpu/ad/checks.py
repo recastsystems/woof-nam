@@ -54,6 +54,8 @@ WEIGHT_SCALE = {"T": 1.0, "U": 1.0, "V": 1.0, "W": 0.1, "PD": 100.0, "Q": 1e-3, 
 #: 2026 on an RTX PRO 6000, float32 forecast, both direction sets. So the band, 5 %, lies between 2.2 % and
 #: 7.8 %. (As ratios to the net the same two groups are 6.6 % and 15.8 %, and 5 % cut through the first; summed
 #: point by point they are 2.1 % and 3.5 %. The column is the level of summing that tells them apart best.)
+#: Measured since on an RTX 4090 (sm_89, gpuwm 3.0.7 and 3.0.8 alike): the cloudy 28 x 33 start's rain fraction
+#: over 1 step needs 5.41 %, so the default derivative is a gross gate 3 fail there (docs/adjoint.md, Results).
 GROSS_BAND = 0.05
 GROSS_RUN = 3
 #: the level of summing the departure is measured over (a key of ``summed_terms``)
@@ -566,7 +568,9 @@ def verdict(rec: dict) -> dict:
     has no direction; a 'fail' anywhere is reported by name. G3_gross names the fails with no three consecutive
     sizes whose departure, over the summed column terms of g.d, is within 5 % (GROSS_BAND, GROSS_RUN, GROSS_OVER):
     it catches one field's derivative off by a steady 15 % or more (7.8 % measured for the one known case) and
-    passes the forecast crossing its own switches (2.2 % at most measured)."""
+    passes the forecast crossing its own switches where they stay under the band (2.2 % at most measured on an RTX
+    PRO 6000; on an RTX 4090 the cloudy 28 x 33 start's rain over 1 step needs 5.41 % and is a gross fail there:
+    docs/adjoint.md, Results)."""
     v = {"G1": True, "G4": True, "checkpoints": True, "G3_fail": [], "G3_gross": [],
          "G2": all(r.get("holds") for r in rec.get("G2", {}).values()) if rec.get("G2") else None}
     if "G2_regularised" in rec:

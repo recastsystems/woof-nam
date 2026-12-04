@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-KEYS = ("NAMGPU_GEOG", "WPS_GEOG", "HOME", "GPUWM_WPS_GEOG", "GPUWM_CASE_DATA_ROOT", "NAMGPU_GEOG_SOIL")
+KEYS = ("NAMGPU_GEOG", "WPS_GEOG", "HOME", "GPUWM_WPS_GEOG", "GPUWM_CASE_DATA_ROOT", "NAMGPU_GEOG_SOIL", "NAMGPU_GWD_DEM")
 SEVEN = ["topo_gmted2010_30s", "modis_landuse_20class_30s_with_lakes", "soilgrids/texture_top",
          "greenfrac_fpar_modis", "albedo_modis", "maxsnowalb_modis", "soiltemp_era5_1deg"]
 
@@ -198,6 +198,54 @@ def test_the_nest_door_checks_before_the_card_and_the_readme_stages_all_seven():
         install = install[:install.index("```", install.index("```") + 3)]
         assert "\nwoof-nam fetch-geog " in install, install
         assert "--datasets topo_gmted2010_30s" not in install
+
+
+
+def test_the_run_s_terrain_is_looked_for_where_every_door_looks_and_named_when_missing():
+    """The 12 km `woof-nam run` reads the terrain only (init-gwd-orog). It looked under NAMGPU_GEOG and ~/WPS_GEOG
+    only, and with none it stopped with a traceback after the start, naming no command."""
+    from namgpu.init import init_gwd_orog as gwd
+    from namgpu.init import static_build as sb
+    with tempfile.TemporaryDirectory() as t:
+        home = Path(t) / "home"
+        with _Env(home):
+            try:
+                gwd.terrain_source()
+            except sb.GeogMissing as e:
+                msg = str(e)
+                assert e.missing == [sb.TERRAIN] and "woof-nam fetch-geog" in msg and "\n" not in msg, msg
+            else:
+                raise AssertionError("no terrain anywhere, and terrain_source found one")
+            staged = home / ".local" / "share" / "gpuwm" / "WPS_GEOG"       # a plain `gpuwm fetch-geog`
+            _geog(staged, [sb.TERRAIN])
+            assert gwd.terrain_source() == ("tiles", staged / sb.TERRAIN)
+            _geog(home / "WPS_GEOG", [sb.TERRAIN])
+            assert gwd.terrain_source() == ("tiles", home / "WPS_GEOG" / sb.TERRAIN)
+        with _Env(home, NAMGPU_GWD_DEM=Path(t) / "dem.raw"):
+            assert gwd.terrain_source() == ("raw", str(Path(t) / "dem.raw"))
+
+
+def test_the_run_door_refuses_with_no_terrain_before_the_start():
+    from namgpu import run_forecast
+    here = os.getcwd()
+    with tempfile.TemporaryDirectory() as t:
+        home = Path(t) / "home"
+        with _Env(home):
+            os.chdir(t)
+            out, err = io.StringIO(), io.StringIO()
+            try:
+                with redirect_stdout(out), redirect_stderr(err):
+                    run_forecast.main(["--case", "2025-03-14_12z", "--source", "native", "--hours", "1",
+                                       "--out", str(Path(t) / "runs" / "x")])
+            except SystemExit as e:
+                msg = str(e.code)
+            else:
+                raise AssertionError("woof-nam run started with no terrain")
+            finally:
+                os.chdir(here)
+            assert msg.startswith("woof-nam run: refused: ") and "woof-nam fetch-geog" in msg, msg
+            assert "topo_gmted2010_30s" in msg and "\n" not in msg, msg
+            assert not (Path(t) / "runs" / "x").exists(), "the door wrote output before refusing"
 
 
 if __name__ == "__main__":

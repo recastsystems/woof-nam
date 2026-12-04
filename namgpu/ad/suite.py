@@ -249,6 +249,10 @@ def check(ctx, name: str = "covered") -> None:
     if state.fit_on():
         bad.append("the small-card memory path drops work arrays inside a step, which a recording must keep: "
                    "set NAMGPU_MEMORY_PATH=full before namgpu is imported (woof-nam adjoint-test does)")
+    from namgpu import kernels  # noqa: PLC0415
+    if kernels.kernel_guards():
+        bad.append(f"{kernels.KERNEL_GUARDS_ENV}=1: the guarded BMJ and short-wave kernels have no adjoint (the "
+                   "adjoint's kernels follow the released text); unset it for a recording")
     if bad:
         if name == "covered":
             other = "" if problems(ctx.cfg, "nam-default") else (
