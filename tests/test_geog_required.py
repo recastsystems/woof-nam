@@ -226,26 +226,46 @@ def test_the_run_s_terrain_is_looked_for_where_every_door_looks_and_named_when_m
 
 
 def test_the_run_door_refuses_with_no_terrain_before_the_start():
-    from namgpu import run_forecast
+    """The case folder is there and the card check passes (the checks that come first: test_run_case_missing.py
+    pins the order); no terrain stops in one line before the static build, the follower and the start."""
+    from namgpu import domains, run_forecast
     here = os.getcwd()
-    with tempfile.TemporaryDirectory() as t:
-        home = Path(t) / "home"
-        with _Env(home):
-            os.chdir(t)
-            out, err = io.StringIO(), io.StringIO()
-            try:
-                with redirect_stdout(out), redirect_stderr(err):
-                    run_forecast.main(["--case", "2025-03-14_12z", "--source", "native", "--hours", "1",
-                                       "--out", str(Path(t) / "runs" / "x")])
-            except SystemExit as e:
-                msg = str(e.code)
-            else:
-                raise AssertionError("woof-nam run started with no terrain")
-            finally:
-                os.chdir(here)
-            assert msg.startswith("woof-nam run: refused: ") and "woof-nam fetch-geog" in msg, msg
-            assert "topo_gmted2010_30s" in msg and "\n" not in msg, msg
-            assert not (Path(t) / "runs" / "x").exists(), "the door wrote output before refusing"
+    keep = (run_forecast.memory_check, domains.ensure_static, os.environ.get("NAMGPU_ROOT"),
+            os.environ.pop("NAMGPU_RANK", None))
+    reached = []
+    run_forecast.memory_check = lambda a: 0
+    domains.ensure_static = lambda *a, **k: reached.append("static")
+    try:
+        with tempfile.TemporaryDirectory() as t:
+            home = Path(t) / "home"
+            os.environ["NAMGPU_ROOT"] = t
+            (Path(t) / "cases" / "2025-03-14_12z").mkdir(parents=True)
+            with _Env(home):
+                os.chdir(t)
+                out, err = io.StringIO(), io.StringIO()
+                try:
+                    with redirect_stdout(out), redirect_stderr(err):
+                        run_forecast.main(["--case", "2025-03-14_12z", "--source", "native", "--hours", "1",
+                                           "--out", str(Path(t) / "runs" / "x")])
+                except SystemExit as e:
+                    msg = str(e.code)
+                else:
+                    raise AssertionError("woof-nam run started with no terrain")
+                finally:
+                    os.chdir(here)
+                assert msg.startswith("woof-nam run: refused: ") and "woof-nam fetch-geog" in msg, msg
+                assert "topo_gmted2010_30s" in msg and "\n" not in msg, msg
+                assert not reached, "the door built the static fields before refusing"
+                hist = [q.name for q in (Path(t) / "runs" / "x").glob("*") if q.name != "OUTPUTS.json"]
+                assert not hist, f"the door wrote more than its output schedule before refusing: {hist}"
+    finally:
+        run_forecast.memory_check, domains.ensure_static = keep[:2]
+        if keep[2] is None:
+            os.environ.pop("NAMGPU_ROOT", None)
+        else:
+            os.environ["NAMGPU_ROOT"] = keep[2]
+        if keep[3] is not None:
+            os.environ["NAMGPU_RANK"] = keep[3]
 
 
 if __name__ == "__main__":

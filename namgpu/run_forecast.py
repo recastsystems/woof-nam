@@ -566,14 +566,6 @@ def main(argv=None):
                 exporter.require(("pair_next", "mask_carrier"), f"the {a.products} nest files")
         except exporter.ExporterMissing as e:
             raise SystemExit(f"woof-nam run --products: {e}") from None
-    if "NAMGPU_RANK" not in os.environ and a.resume is None:
-        # the 30-arc-second terrain every start reads (gravity-wave drag): one line here, before the start, not a
-        # traceback in init-gwd-orog after the decode (init_gwd_orog.terrain_source)
-        from namgpu.init import init_gwd_orog as _gwd
-        try:
-            _gwd.terrain_source()
-        except FileNotFoundError as e:
-            raise SystemExit(f"woof-nam run: refused: {e}") from None
     from namgpu import domains
     domains.select(a.domain, a.source)
     try:
@@ -592,6 +584,16 @@ def main(argv=None):
         rc = memory_check(a)
         if rc:
             return rc
+        if a.resume is None:
+            # the 30-arc-second terrain every start reads (gravity-wave drag): one line here, before the static
+            # build, the GRIB2 follower and the start, not a traceback in init-gwd-orog after the decode
+            # (init_gwd_orog.terrain_source). After the case-folder and memory checks: a user with no case folder is
+            # told to fetch the case first (tests/test_run_case_missing.py, the refusal order)
+            from namgpu.init import init_gwd_orog as _gwd
+            try:
+                _gwd.terrain_source()
+            except FileNotFoundError as e:
+                raise SystemExit(f"woof-nam run: refused: {e}") from None
     static_rec = None
     if "NAMGPU_RANK" not in os.environ:
         # the /dev/shm leftovers of runs that ended (killed column workers, a dead forecast's history blocks):

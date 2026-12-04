@@ -48,9 +48,10 @@ New (experimental, off by default): faster radiation under `NAMGPU_FAST_KERNELS=
 
 Fixed: `woof-nam run` with no 30-arc-second terrain on disk (a README install without `woof-nam fetch-geog`)
 stopped in its start with a traceback from `init-gwd-orog`, after decoding the case, and named no command. It now
-refuses before the start in one line that names the terrain and `woof-nam fetch-geog`. The run also finds the
-terrain where every other door looks: besides `NAMGPU_GEOG` and `~/WPS_GEOG`, under `WPS_GEOG` and the folder a
-plain `gpuwm fetch-geog` stages into, as the README says.
+refuses before the start in one line that names the terrain and `woof-nam fetch-geog`, after the checks that
+come first: with no case folder the line still names `woof-nam fetch` for the case, and a card too small for the
+grid still says so. The run also finds the terrain where every other door looks: besides `NAMGPU_GEOG` and
+`~/WPS_GEOG`, under `WPS_GEOG` and the folder a plain `gpuwm fetch-geog` stages into, as the README says.
 
 Fixed: the gate-3 verdict's docstring (`namgpu.ad.checks`) said the band passes the forecast's own switches with
 2.2 % at most; on an RTX 4090 the cloudy start's rain over 1 step needs 5.41 % (docs/adjoint.md, "Results").
