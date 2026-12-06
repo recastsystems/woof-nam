@@ -59,11 +59,13 @@ def run(ctx):
     julday, julyr, ihrst, leap_seen = _calendar(ctx)
 
     lim = dll.table(ctx)
-    kern = kernels.get(UNIT, KERNEL)
+    ntsd_dev = ctx.tables.get("step_ntsd_dev") if getattr(ctx, "tables", None) is not None else None
+    use_ptr = (ntsd_dev is not None and kernels.fast_kernels() and kernels.LAUNCH_HOOK is None)
+    kern = kernels.get(UNIT, "rdtemp_apply_ptr" if use_ptr else KERNEL)
     scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
     with scope:
         kern(kernels.grid_cols(im, jm), kernels.BLOCK_COL,
-             (np.int32(ctx.ntimestep), np.float32(ctx.dt),
+             (ntsd_dev if use_ptr else np.int32(ctx.ntimestep), np.float32(ctx.dt),
               np.int32(julday), np.int32(julyr), np.int32(ihrst), np.int32(leap_seen),
               st.GLAT, st.GLON, st.CZEN, st.CZMEAN, st.T, st.RSWTT, st.RLWTT,
               np.int32(im), np.int32(jm), np.int32(lm), lim, np.int32(slab.rows(ctx)[0])))

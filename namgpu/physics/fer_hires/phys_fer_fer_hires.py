@@ -84,12 +84,15 @@ def run(
     lm, jm, im = (int(s) for s in th_phy.shape)
     if lm > FER_MAXLEV:
         raise ValueError(f"FER_HIRES kernel holds {FER_MAXLEV} levels; LM={lm}")
-    k = kernels.get(UNIT, KERNEL)
+    fast_nodss = (int(d_ss) == 1 and kernels.fast_kernels() and kernels.LAUNCH_HOOK is None)
+    k = kernels.get("phys_fer_fer_hires_fast", "fer_hires_nodss") if fast_nodss else kernels.get(UNIT, KERNEL)
+    blk = (64, 1, 1) if fast_nodss else (kernels.BLOCK_COL[0], 1, 1)
+    grd = ((im * jm + blk[0] - 1) // blk[0], 1, 1) if fast_nodss else kernels.grid_cols(im, jm)
     scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
     with scope:
         k(
-            kernels.grid_cols(im, jm),
-            (kernels.BLOCK_COL[0], 1, 1),
+            grd,
+            blk,
             (
                 dz8w, rho_phy, p_phy, pi_phy, th_phy, q, qt, qc, qr, qs,
                 f_ice, f_rain, f_rimef, refl_10cm, rainnc, rainncv, sr,

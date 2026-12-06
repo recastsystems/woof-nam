@@ -40,6 +40,9 @@ import numpy as np
 from namgpu import kernels
 
 UNIT = "phys_bmj_bmjdrv"
+#: the fast copy (kernels/phys_bmj_bmjdrv_fm.cu, 64-thread columns): with the fast kernels (the default) the released
+#: arithmetic and words, with NAMGPU_FAST_MATH=1 fast intrinsics (the module is compiled with that define)
+UNIT_FAST = "phys_bmj_bmjdrv_fm"
 KERNEL = "phys_bmj_bmjdrv_column"
 BMJ_LM = 60
 
@@ -101,10 +104,13 @@ def run(ctx):
     if phys_mynn_edmf.bmj_shallow_off():
         kern = _kernel_no_shallow()
     else:
-        kern = kernels.get(UNIT, KERNEL)
+        kern = kernels.get(UNIT_FAST if (kernels.fast_kernels() and kernels.LAUNCH_HOOK is None) else UNIT, KERNEL)
     scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
     with scope:
-        kern(kernels.grid_cols(im, jm), kernels.BLOCK_COL, (
+        _fast = kernels.fast_kernels() and kernels.LAUNCH_HOOK is None
+        _blk = (64, 1, 1) if _fast else kernels.BLOCK_COL
+        _grd = ((im * jm + 63) // 64, 1, 1) if _fast else kernels.grid_cols(im, jm)
+        kern(_grd, _blk, (
             i32(im), i32(jm), i32(lm),
             i32(ntsd), i32(ncnvc),
             f32(cfg.dt), f32(g.dyh),

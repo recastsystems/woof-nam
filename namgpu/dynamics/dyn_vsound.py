@@ -12,7 +12,7 @@ Gates : the Fortran returns at once when hydro is on or ntsd < 2, so the wrapper
 Flags : single process, regional (global = false): all four BDY flags are true, so the boundary
         override [H] applies on every strip. Global runs pass global_flag = 1 and skip [H].
 Launch: one kernel on ctx.stream, no host sync, no per-step allocation after the first call.
-Fast  : EXPERIMENTAL, off by default. NAMGPU_FAST_KERNELS=1 launches vsound_col60
+Fast  : on by default from 0.3.2 (NAMGPU_FAST_KERNELS=0 runs vsound_col). The fast kernels launch vsound_col60
         (namgpu/kernels/dyn_vsound_col60.cu) when LM = 60: the same solve, eliminating each row as soon as
         its two layers are known, so the per-thread frame keeps five level arrays in place of eleven. It
         writes the same bits as vsound_col (tests/test_vsound_col60.py). A recorded or tangent
@@ -35,7 +35,7 @@ FAST_LM = 60   # the only LM vsound_col60 solves (it returns at once for any oth
 
 
 def use_fast_kernel(lm: int) -> bool:
-    """True when this launch takes vsound_col60: NAMGPU_FAST_KERNELS=1, LM = 60, and no recorded launch."""
+    """True when this launch takes vsound_col60: the fast kernels on, LM = 60, and no recorded launch."""
     return lm == FAST_LM and kernels.LAUNCH_HOOK is None and kernels.fast_kernels()
 
 

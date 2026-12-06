@@ -210,3 +210,116 @@ extern "C" __global__ void adv1_uv_horiz(
     tcu[c] = ((dvx1 - dvy1) * dxody + (dux1 + duy1)) * fdpp + tcu[c];
     tcv[c] = ((dux1 - duy1) * dyodx + (dvx1 + dvy1)) * fdpp + tcv[c];
 }
+#ifdef NAMGPU_FAST_MATH
+// Fast path: reads PFX, PFY, PFNE, PFNW directly and computes the 8 diagonal flux sums on the fly
+// (reused across both U and V), eliminating 3.06 GB/step of PF*1 3-D HBM write+read traffic.
+// Bit-for-bit identical arithmetic to adv1_coriolis[B] + adv1_uv_horiz.
+extern "C" __global__ void adv1_uv_horiz_fast(
+    const int IM, const int JM, const int LM,
+    const int ib, const int ie, const int jb, const int je,
+    const float dyv, const float rdyv,
+    const float* __restrict__ dxv,
+    const float* __restrict__ rdxv,
+    const float* __restrict__ fad,
+    const float* __restrict__ dsg2,
+    const float* __restrict__ pdsg1,
+    const float* __restrict__ pdop,
+    const float* __restrict__ u1d,
+    const float* __restrict__ v1d,
+    const float* __restrict__ pfx,
+    const float* __restrict__ pfy,
+    const float* __restrict__ pfne,
+    const float* __restrict__ pfnw,
+    float* __restrict__ tcu,
+    float* __restrict__ tcv)
+{
+    POINT_IJL
+    if (i0 >= IM || j0 >= JM || l0 >= LM) return;
+    if (i0 < ib || i0 > ie || j0 < jb || j0 > je) return;
+
+    const size_t base = (size_t)l0 * (size_t)JM * (size_t)IM;
+    const float* uL = u1d + base;
+    const float* vL = v1d + base;
+    const float* pxL = pfx + base;
+    const float* pyL = pfy + base;
+    const float* neL = pfne + base;
+    const float* nwL = pfnw + base;
+
+#define G(arr, ii, jj) ((arr)[(size_t)(jj) * (size_t)IM + (size_t)(ii)])
+
+    // Load 3x3 stencil of u1d and v1d once into registers
+    const float u_00 = G(uL, i0,     j0);
+    const float u_m0 = G(uL, i0 - 1, j0);
+    const float u_p0 = G(uL, i0 + 1, j0);
+    const float u_0m = G(uL, i0,     j0 - 1);
+    const float u_0p = G(uL, i0,     j0 + 1);
+    const float u_mm = G(uL, i0 - 1, j0 - 1);
+    const float u_pp = G(uL, i0 + 1, j0 + 1);
+    const float u_mp = G(uL, i0 - 1, j0 + 1);
+    const float u_pm = G(uL, i0 + 1, j0 - 1);
+
+    const float v_00 = G(vL, i0,     j0);
+    const float v_m0 = G(vL, i0 - 1, j0);
+    const float v_p0 = G(vL, i0 + 1, j0);
+    const float v_0m = G(vL, i0,     j0 - 1);
+    const float v_0p = G(vL, i0,     j0 + 1);
+    const float v_mm = G(vL, i0 - 1, j0 - 1);
+    const float v_pp = G(vL, i0 + 1, j0 + 1);
+    const float v_mp = G(vL, i0 - 1, j0 + 1);
+    const float v_pm = G(vL, i0 + 1, j0 - 1);
+
+    // Differences reused for both x- and y-flux families
+    const float du_ne_pp = u_pp - u_00, dv_ne_pp = v_pp - v_00; // at (p+1,q+1): (0,0)-(-1,-1)
+    const float du_ne_00 = u_00 - u_mm, dv_ne_00 = v_00 - v_mm; // at (p,q)
+    const float du_nw_0p = u_mp - u_00, dv_nw_0p = v_mp - v_00; // at (p,q+1): (-1,0)-(0,-1)
+    const float du_nw_p0 = u_00 - u_pm, dv_nw_p0 = v_00 - v_pm; // at (p+1,q)
+    const float du_xx_00 = u_00 - u_m0, dv_xx_00 = v_00 - v_m0; // at (p,q): (0,0)-(-1,0)
+    const float du_xx_p0 = u_p0 - u_00, dv_xx_p0 = v_p0 - v_00; // at (p+1,q)
+    const float du_yx_00 = u_00 - u_0m, dv_yx_00 = v_00 - v_0m; // at (p,q): (0,0)-(0,-1)
+    const float du_yx_0p = u_0p - u_00, dv_yx_0p = v_0p - v_00; // at (p,q+1)
+
+    // Reconstruct PF*1 sums on the fly:
+    //   *x1(p,q) = pf(p,q) + pf(p+1,q+1)
+    //   *y1(p,q) = pf(p+1,q) + pf(p,q+1)
+    const float ne_00 = G(neL, i0, j0), ne_p0 = G(neL, i0+1, j0), ne_0p = G(neL, i0, j0+1);
+    const float ne_pp = G(neL, i0+1, j0+1), ne_2p = G(neL, i0+2, j0+1), ne_p2 = G(neL, i0+1, j0+2), ne_22 = G(neL, i0+2, j0+2);
+    const float pfnex1_pp = ne_pp + ne_22, pfnex1_00 = ne_00 + ne_pp;
+    const float pfney1_pp = ne_2p + ne_p2, pfney1_00 = ne_p0 + ne_0p;
+
+    const float nw_0p = G(nwL, i0, j0+1), nw_p0 = G(nwL, i0+1, j0), nw_pp = G(nwL, i0+1, j0+1);
+    const float nw_p2 = G(nwL, i0+1, j0+2), nw_2p = G(nwL, i0+2, j0+1), nw_20 = G(nwL, i0+2, j0), nw_02 = G(nwL, i0, j0+2);
+    const float pfnwx1_0p = nw_0p + nw_p2, pfnwx1_p0 = nw_p0 + nw_2p;
+    const float pfnwy1_0p = nw_pp + nw_02, pfnwy1_p0 = nw_20 + nw_pp;
+
+    const float px_00 = G(pxL, i0, j0), px_p0 = G(pxL, i0+1, j0), px_0p = G(pxL, i0, j0+1);
+    const float px_pp = G(pxL, i0+1, j0+1), px_20 = G(pxL, i0+2, j0), px_2p = G(pxL, i0+2, j0+1);
+    const float pfxx1_00 = px_00 + px_pp, pfxx1_p0 = px_p0 + px_2p;
+    const float pfxy1_00 = px_p0 + px_0p, pfxy1_p0 = px_20 + px_pp;
+
+    const float py_00 = G(pyL, i0, j0), py_p0 = G(pyL, i0+1, j0), py_0p = G(pyL, i0, j0+1);
+    const float py_pp = G(pyL, i0+1, j0+1), py_02 = G(pyL, i0, j0+2), py_p2 = G(pyL, i0+1, j0+2);
+    const float pfyx1_00 = py_00 + py_pp, pfyx1_0p = py_0p + py_p2;
+    const float pfyy1_00 = py_p0 + py_0p, pfyy1_0p = py_pp + py_02;
+
+#undef G
+
+    const float dux1 = (du_ne_pp * pfnex1_pp + du_ne_00 * pfnex1_00 + du_nw_0p * pfnwx1_0p + du_nw_p0 * pfnwx1_p0) * 0.25f
+                     + (du_xx_00 * pfxx1_00 + du_xx_p0 * pfxx1_p0 + du_yx_00 * pfyx1_00 + du_yx_0p * pfyx1_0p);
+    const float dvx1 = (dv_ne_pp * pfnex1_pp + dv_ne_00 * pfnex1_00 + dv_nw_0p * pfnwx1_0p + dv_nw_p0 * pfnwx1_p0) * 0.25f
+                     + (dv_xx_00 * pfxx1_00 + dv_xx_p0 * pfxx1_p0 + dv_yx_00 * pfyx1_00 + dv_yx_0p * pfyx1_0p);
+    const float duy1 = (du_ne_pp * pfney1_pp + du_ne_00 * pfney1_00 + du_nw_0p * pfnwy1_0p + du_nw_p0 * pfnwy1_p0) * 0.25f
+                     + (du_xx_00 * pfxy1_00 + du_xx_p0 * pfxy1_p0 + du_yx_00 * pfyy1_00 + du_yx_0p * pfyy1_0p);
+    const float dvy1 = (dv_ne_pp * pfney1_pp + dv_ne_00 * pfney1_00 + dv_nw_0p * pfnwy1_0p + dv_nw_p0 * pfnwy1_p0) * 0.25f
+                     + (dv_xx_00 * pfxy1_00 + dv_xx_p0 * pfxy1_p0 + dv_yx_00 * pfyy1_00 + dv_yx_0p * pfyy1_0p);
+
+    const float dxody = dxv[j0] * rdyv;
+    const float dyodx = dyv * rdxv[j0];
+    const float fadp  = fad[j0];
+    const size_t c    = base + (size_t)j0 * (size_t)IM + (size_t)i0;
+    const size_t c2   = IDX2(i0, j0, IM);
+    const float fdpp  = fadp / (dsg2[l0] * pdop[c2] + pdsg1[l0]);
+
+    tcu[c] = ((dvx1 - dvy1) * dxody + (dux1 + duy1)) * fdpp + tcu[c];
+    tcv[c] = ((dux1 - duy1) * dyodx + (dvx1 + dvy1)) * fdpp + tcv[c];
+}
+#endif  // NAMGPU_FAST_MATH

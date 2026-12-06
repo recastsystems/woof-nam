@@ -94,7 +94,7 @@ def test_one_thread_columns_are_exercised():
 
 
 def test_seam_takes_bands_only_with_the_switch(monkeypatch):
-    """lw_core picks the band kernel only with NAMGPU_FAST_KERNELS=1, no launch hook and lhlwb off."""
+    """lw_core picks the band kernel only with the fast kernels on (the default; NAMGPU_FAST_KERNELS=0 is off), no launch hook and lhlwb off."""
     import inspect
     from namgpu.physics.rrtm import lw_core
     src = inspect.getsource(lw_core.seam)

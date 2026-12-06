@@ -182,6 +182,18 @@ def main(argv=None) -> int:
         if _why:
             _line("REFUSED", "card and compiler", _why)
             bad += 1
+    try:
+        from cupy.cuda import nvrtc as _nvrtc
+        from namgpu import kernels as _k
+        _nv = tuple(_nvrtc.getVersion())
+        _note = _k.identity_note(_nv)
+        if _note:
+            _line("note", "identity claims", _note)
+        else:
+            _line("ok", "identity claims", f"NVRTC {_nv[0]}.{_nv[1]} is one the release's identity runs were measured "
+                                           f"under ({' and '.join(_k.IDENTITY_NVRTC.values())})")
+    except Exception:  # noqa: BLE001  (no NVRTC: the cupy/nvrtc line above already failed)
+        pass
     for what, fn, absent in (("terrain", terrain, "missing"), ("nest land data", nest_land, "missing"),
                              ("map renderer", renderer, "missing"), ("GRIB2 writer", writer, "missing"),
                              ("gpuwm-hex", hex_check, "missing")):

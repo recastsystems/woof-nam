@@ -42,12 +42,25 @@ def run(ctx):
         raise RuntimeError(
             "dyn-adv1-vert-uv: vertical coordinate not set (grid.set_vcoord); pdsg1 missing")
 
+    pdop_uv = st.add("PDOP_UV", (jm, im))
+    pdsg1 = _device_vector(ctx, "pdsg1", g.pdsg1)
+    scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
+    if kernels.fast_kernels() and kernels.LAUNCH_HOOK is None and lm <= 64:
+        kern = kernels.get(UNIT, "dyn_adv1_vert_uv_fast")
+        ncols = im * jm
+        with scope:
+            kern(((ncols + 127) // 128,), (128,), (
+                np.int32(im), np.int32(jm), np.int32(lm),
+                np.float32(ctx.dt),
+                st["DSG2"], pdsg1, st["PD"], st["PDO"], st["PSGDT"], st["U"], st["V"],
+                st["TCU"], st["TCV"], pdop_uv,
+            ))
+        return
+
     rcmw = st.add("RCMW", (lm, jm, im))
     crw = st.add("CRW", (lm, jm, im))
     rstu = st.add("RSTU", (lm, jm, im))
     rstv = st.add("RSTV", (lm, jm, im))
-    pdop_uv = st.add("PDOP_UV", (jm, im))
-    pdsg1 = _device_vector(ctx, "pdsg1", g.pdsg1)
 
     kern = kernels.get(UNIT, KERNEL)
     grid = kernels.grid_cols(im, jm)
@@ -57,6 +70,5 @@ def run(ctx):
         st["DSG2"], pdsg1, st["PD"], st["PDO"], st["PSGDT"], st["U"], st["V"],
         st["TCU"], st["TCV"], rcmw, crw, rstu, rstv, pdop_uv,
     )
-    scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
     with scope:
         kern(grid, kernels.BLOCK_COL, args)

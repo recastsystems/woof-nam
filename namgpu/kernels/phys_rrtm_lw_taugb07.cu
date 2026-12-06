@@ -388,3 +388,209 @@ extern "C" __global__ void phys_rrtm_lw_taugb07(
 #undef KB_MCO2
 #undef FRACREFB
 }
+#ifdef NAMGPU_FAST_KERNELS
+// Coalesced [nlay, ncol] -> [12, nlay, ncol] direct kernel (NAMGPU_FAST_KERNELS=1):
+// Eliminates all 21 CuPy input transposes + 2 output transposes in lw_core.py and gives 100%
+// coalesced global memory access with 2D (ncol, nlay) parallelism. Bit-exact arithmetic.
+extern "C" __global__ void phys_rrtm_lw_taugb07_gfirst(
+    const float* __restrict__ colamt_h2o,      // [nlay, ncol]
+    const float* __restrict__ colamt_co2,      // [nlay, ncol]
+    const float* __restrict__ colamt_o3,       // [nlay, ncol]
+    const float* __restrict__ coldry,          // [nlay, ncol]
+    const float* __restrict__ rfrate_s0,       // [nlay, ncol]  rfrate[0, 1]
+    const float* __restrict__ rfrate_s1,       // [nlay, ncol]  rfrate[1, 1]
+    const int*   __restrict__ jp,              // [nlay, ncol]
+    const int*   __restrict__ jt,              // [nlay, ncol]
+    const int*   __restrict__ jt1,             // [nlay, ncol]
+    const int*   __restrict__ indself,         // [nlay, ncol]
+    const int*   __restrict__ indfor,          // [nlay, ncol]
+    const int*   __restrict__ indminor,        // [nlay, ncol]
+    const float* __restrict__ selffac,         // [nlay, ncol]
+    const float* __restrict__ selffrac,        // [nlay, ncol]
+    const float* __restrict__ forfac,          // [nlay, ncol]
+    const float* __restrict__ forfrac,         // [nlay, ncol]
+    const float* __restrict__ minorfrac,       // [nlay, ncol]
+    const float* __restrict__ fac00,           // [nlay, ncol]
+    const float* __restrict__ fac01,           // [nlay, ncol]
+    const float* __restrict__ fac10,           // [nlay, ncol]
+    const float* __restrict__ fac11,           // [nlay, ncol]
+    const int*   __restrict__ laytrop,         // [ncol]
+    const float* __restrict__ chi_mls,         // [59, 7]
+    const float* __restrict__ absa,            // [595, 12]
+    const float* __restrict__ absb,            // [236, 12]
+    const float* __restrict__ selfref,         // [10, 12]
+    const float* __restrict__ forref,          // [4, 12]
+    const float* __restrict__ fracrefa,        // [9, 12]
+    const float* __restrict__ fracrefb,        // [12]
+    const float* __restrict__ ka_mco2,         // [19, 9, 12]
+    const float* __restrict__ kb_mco2,         // [19, 12]
+    float* __restrict__ taug7,                 // [12, nlay, ncol]
+    float* __restrict__ fracs7,                // [12, nlay, ncol]
+    int ncol,
+    int nlay)
+{
+    const int col = blockIdx.x * blockDim.x + threadIdx.x;
+    const int k0 = blockIdx.y;
+    if (col >= ncol || k0 >= nlay) return;
+    const int k = k0 + 1;
+
+#define CHI(m, p)       chi_mls[((size_t)((p) - 1)) * NCHI + ((m) - 1)]
+#define ABSA(ig, id)    absa[((size_t)((id) - 1)) * NG07 + ((ig) - 1)]
+#define ABSB(ig, id)    absb[((size_t)((id) - 1)) * NG07 + ((ig) - 1)]
+#define SELFREF(ig, m)  selfref[((size_t)((m) - 1)) * NG07 + ((ig) - 1)]
+#define FORREF(ig, m)   forref[((size_t)((m) - 1)) * NG07 + ((ig) - 1)]
+#define FRACREFA(ig, m) fracrefa[((size_t)((m) - 1)) * NG07 + ((ig) - 1)]
+#define KA_MCO2(ig, m, n) ka_mco2[(((size_t)((n) - 1)) * MAF07 + ((m) - 1)) * NG07 + ((ig) - 1)]
+#define KB_MCO2(ig, n)    kb_mco2[((size_t)((n) - 1)) * NG07 + ((ig) - 1)]
+#define FRACREFB(ig)      fracrefb[(ig) - 1]
+
+    const size_t q = (size_t)k0 * (size_t)ncol + (size_t)col;
+    const size_t plane = (size_t)nlay * (size_t)ncol;
+    const int lt = laytrop[col];
+    const int jpk  = jp[q];
+    const int jtk  = jt[q];
+    const int jt1k = jt1[q];
+    const float c2 = colamt_co2[q];
+    const float c3 = colamt_o3[q];
+
+    if (k <= lt) {
+        const float refrat_planck_a = CHI(1, 3) / CHI(3, 3);
+        const float refrat_m_a      = CHI(1, 3) / CHI(3, 3);
+        const float c1 = colamt_h2o[q];
+        const float r21 = rfrate_s0[q];
+        const float r22 = rfrate_s1[q];
+
+        const float speccomb = c1 + r21 * c3;
+        const float specparm = c1 / speccomb;
+        const float specmult = 8.0f * fminf(specparm, ONEMINUS);
+        const int   js = 1 + (int)specmult;
+        const float fs = fmodf(specmult, 1.0f);
+        const int   ind0 = ((jpk - 1) * 5 + (jtk - 1)) * NSPA7 + js;
+
+        const float speccomb1 = c1 + r22 * c3;
+        const float specparm1 = c1 / speccomb1;
+        const float specmult1 = 8.0f * fminf(specparm1, ONEMINUS);
+        const int   js1 = 1 + (int)specmult1;
+        const float fs1 = fmodf(specmult1, 1.0f);
+        const int   ind1 = (jpk * 5 + (jt1k - 1)) * NSPA7 + js1;
+
+        const float speccomb_mco2 = c1 + refrat_m_a * c3;
+        const float specparm_mco2 = c1 / speccomb_mco2;
+        const float specmult_mco2 = 8.0f * fminf(specparm_mco2, ONEMINUS);
+        const int   jmco2 = 1 + (int)specmult_mco2;
+        const float fmco2 = fmodf(specmult_mco2, 1.0f);
+
+        const float speccomb_planck = c1 + refrat_planck_a * c3;
+        const float specparm_planck = c1 / speccomb_planck;
+        const float specmult_planck = 8.0f * fminf(specparm_planck, ONEMINUS);
+        const int   jpl = 1 + (int)specmult_planck;
+        const float fpl = fmodf(specmult_planck, 1.0f);
+
+        const int inds  = indself[q];
+        const int indf  = indfor[q];
+        const int indm  = indminor[q];
+        const int indsp = inds + 1;
+        const int indfp = indf + 1;
+        const int indmp = indm + 1;
+        const int jplp  = jpl + 1;
+        const int jmco2p = jmco2 + 1;
+
+        const float temp   = coldry[q] * CHI(2, jpk + 1);
+        const float ratco2 = c2 / temp;
+        float adjcolco2;
+        if (ratco2 > 3.0f) {
+            const float adjfac = 3.0f + powf(ratco2 - 3.0f, 0.79f);
+            adjcolco2 = adjfac * temp;
+        } else {
+            adjcolco2 = c2;
+        }
+
+        float fk00, fk10, fk20, fk01, fk11, fk21;
+        int id000, id010, id100, id110, id200, id210;
+        int id001, id011, id101, id111, id201, id211;
+        if (specparm < 0.125f && specparm1 < 0.125f) {
+            const float p0 = fs - 1.0f; const float p40 = (p0 * p0) * (p0 * p0);
+            fk00 = p40; fk10 = 1.0f - p0 - 2.0f * p40; fk20 = p0 + p40;
+            const float p1 = fs1 - 1.0f; const float p41 = (p1 * p1) * (p1 * p1);
+            fk01 = p41; fk11 = 1.0f - p1 - 2.0f * p41; fk21 = p1 + p41;
+            id000 = ind0; id010 = ind0 + 9; id100 = ind0 + 1; id110 = ind0 + 10; id200 = ind0 + 2; id210 = ind0 + 11;
+            id001 = ind1; id011 = ind1 + 9; id101 = ind1 + 1; id111 = ind1 + 10; id201 = ind1 + 2; id211 = ind1 + 11;
+        } else if (specparm > 0.875f && specparm1 > 0.875f) {
+            const float p0 = -fs; const float p40 = (p0 * p0) * (p0 * p0);
+            fk00 = p40; fk10 = 1.0f - p0 - 2.0f * p40; fk20 = p0 + p40;
+            const float p1 = -fs1; const float p41 = (p1 * p1) * (p1 * p1);
+            fk01 = p41; fk11 = 1.0f - p1 - 2.0f * p41; fk21 = p1 + p41;
+            id000 = ind0 + 1; id010 = ind0 + 10; id100 = ind0; id110 = ind0 + 9; id200 = ind0 - 1; id210 = ind0 + 8;
+            id001 = ind1 + 1; id011 = ind1 + 10; id101 = ind1; id111 = ind1 + 9; id201 = ind1 - 1; id211 = ind1 + 8;
+        } else {
+            fk00 = 1.0f - fs; fk10 = fs; fk20 = 0.0f;
+            fk01 = 1.0f - fs1; fk11 = fs1; fk21 = 0.0f;
+            id000 = ind0; id010 = ind0 + 9; id100 = ind0 + 1; id110 = ind0 + 10; id200 = ind0; id210 = ind0;
+            id001 = ind1; id011 = ind1 + 9; id101 = ind1 + 1; id111 = ind1 + 10; id201 = ind1; id211 = ind1;
+        }
+
+        const float f00 = fac00[q], f10 = fac10[q], f01 = fac01[q], f11 = fac11[q];
+        const float fac000 = fk00 * f00, fac100 = fk10 * f00, fac200 = fk20 * f00;
+        const float fac010 = fk00 * f10, fac110 = fk10 * f10, fac210 = fk20 * f10;
+        const float fac001 = fk01 * f01, fac101 = fk11 * f01, fac201 = fk21 * f01;
+        const float fac011 = fk01 * f11, fac111 = fk11 * f11, fac211 = fk21 * f11;
+        const float sf = selffac[q], sfr = selffrac[q];
+        const float ff = forfac[q], ffr = forfrac[q];
+        const float mf = minorfrac[q];
+
+        for (int ig = 1; ig <= NG07; ++ig) {
+            const float tauself = sf * (SELFREF(ig, inds) + sfr * (SELFREF(ig, indsp) - SELFREF(ig, inds)));
+            const float taufor  = ff * (FORREF(ig, indf) + ffr * (FORREF(ig, indfp) - FORREF(ig, indf)));
+            const float co2m1  = KA_MCO2(ig, jmco2, indm) + fmco2 * (KA_MCO2(ig, jmco2p, indm) - KA_MCO2(ig, jmco2, indm));
+            const float co2m2  = KA_MCO2(ig, jmco2, indmp) + fmco2 * (KA_MCO2(ig, jmco2p, indmp) - KA_MCO2(ig, jmco2, indmp));
+            const float absco2 = co2m1 + mf * (co2m2 - co2m1);
+            const size_t oidx = (size_t)(ig - 1) * plane + q;
+            taug7[oidx] = speccomb * (fac000 * ABSA(ig, id000) + fac010 * ABSA(ig, id010)
+                                    + fac100 * ABSA(ig, id100) + fac110 * ABSA(ig, id110)
+                                    + fac200 * ABSA(ig, id200) + fac210 * ABSA(ig, id210))
+                        + speccomb1 * (fac001 * ABSA(ig, id001) + fac011 * ABSA(ig, id011)
+                                    + fac101 * ABSA(ig, id101) + fac111 * ABSA(ig, id111)
+                                    + fac201 * ABSA(ig, id201) + fac211 * ABSA(ig, id211))
+                        + tauself + taufor + adjcolco2 * absco2;
+            fracs7[oidx] = FRACREFA(ig, jpl) + fpl * (FRACREFA(ig, jplp) - FRACREFA(ig, jpl));
+        }
+    } else {
+        const float temp   = coldry[q] * CHI(2, jpk + 1);
+        const float ratco2 = c2 / temp;
+        float adjcolco2;
+        if (ratco2 > 3.0f) {
+            const float adjfac = 2.0f + powf(ratco2 - 2.0f, 0.79f);
+            adjcolco2 = adjfac * temp;
+        } else {
+            adjcolco2 = c2;
+        }
+        const int ind0 = ((jpk - 13) * 5 + (jtk - 1)) * NSPB7 + 1;
+        const int ind1 = ((jpk - 12) * 5 + (jt1k - 1)) * NSPB7 + 1;
+        const int indm = indminor[q];
+        const int indmp = indm + 1;
+        const int ind0p = ind0 + 1;
+        const int ind1p = ind1 + 1;
+        const float f00 = fac00[q], f10 = fac10[q], f01 = fac01[q], f11 = fac11[q];
+        const float mf = minorfrac[q];
+        const float o3_scale[12] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.92f, 0.88f, 1.07f, 1.1f, 0.99f, 0.855f, 1.0f};
+        for (int ig = 1; ig <= NG07; ++ig) {
+            const float absco2 = KB_MCO2(ig, indm) + mf * (KB_MCO2(ig, indmp) - KB_MCO2(ig, indm));
+            const float v = c3 * (f00 * ABSB(ig, ind0) + f10 * ABSB(ig, ind0p)
+                                + f01 * ABSB(ig, ind1) + f11 * ABSB(ig, ind1p))
+                          + adjcolco2 * absco2;
+            const size_t oidx = (size_t)(ig - 1) * plane + q;
+            taug7[oidx] = v * o3_scale[ig - 1];
+            fracs7[oidx] = FRACREFB(ig);
+        }
+    }
+#undef CHI
+#undef ABSA
+#undef ABSB
+#undef SELFREF
+#undef FORREF
+#undef FRACREFA
+#undef KA_MCO2
+#undef KB_MCO2
+#undef FRACREFB
+}
+#endif  // NAMGPU_FAST_KERNELS

@@ -156,12 +156,22 @@ def choose_start(a, now: datetime | None = None, posted=None) -> tuple[datetime,
     return c["start"], c["lead_h"], c["line"]
 
 
-def case_folder(case_dir, start: datetime, lead: int, how: str) -> Path:
+def case_folder(case_dir, start: datetime, lead: int, how: str, plan: dict | None = None) -> Path:
     """The case folder: --case-dir, or cases/<start> under the work root. woof-nam run reads the start time from
-    the folder's name, so a start that is not the --cycle (a forecast hour, --at) must be named for the start."""
+    the folder's name, so a start that is not the --cycle (a forecast hour, --at) must be named for the start.
+    A window that starts the model before the time asked (--at on a time the source has no start for: the native
+    12Z analysis for 14Z) gets its own folder, cases/<start>-at-<time asked>: its plan (raw/START.json, the
+    receipt) is not the plain cycle's, and in the cycle's own folder it rewrote that case's plan, so the README's
+    Quick start run then ran 2 h longer than asked from 14Z (woof-nam run reads the start from the name's first
+    14 characters, so the suffix keeps the model start)."""
     from namgpu import paths  # noqa: PLC0415
     name = f"{start:%Y-%m-%d_%H}z"
     if case_dir is None:
+        off = float((plan or {}).get("offset_h") or 0.0)
+        want = (plan or {}).get("wanted")
+        if off > 1e-9 and want is not None:
+            tag = f"{want:%Y%m%d%H}" + (f"{want:%M}" if want.minute else "")
+            return paths.work_root() / "cases" / f"{name}-at-{tag}"
         return paths.work_root() / "cases" / name
     if (lead or how == "--at") and Path(case_dir).name[:14] != name:
         raise SystemExit(f"woof-nam fetch: refused: --case-dir {case_dir}: name the case folder for the start time, "
@@ -216,7 +226,7 @@ def main(argv=None) -> int:
                     "the NAM's retirement, 2026-11-03 12Z), the GFS start and boundaries and MRMS reflectivity, "
                     "each only where the domain overlaps it. Another --source fetches that source's start and "
                     "boundaries from its own open archive (woof-nam sources lists each). Files already there "
-                    "are skipped. A 24 h case is about 3.7 GB.",
+                    "are skipped. A 24 h case is about 3.4 GB.",
         epilog="examples:\n"
                "  woof-nam fetch --cycle 2025031412 --hours 24 --case-dir cases/2025-03-14_12z\n"
                "  woof-nam fetch --cycle 2026110412 --hours 24 --case-dir cases/2026-11-04_12z --gfs-only\n"
@@ -289,7 +299,7 @@ def main(argv=None) -> int:
     from namgpu.init import window
     c = choose(a)
     start, lead, plan = c["start"], c["lead_h"], c["plan"]
-    case_dir = case_folder(a.case_dir, start, lead, c["how"] if plan is not None else "--cycle")
+    case_dir = case_folder(a.case_dir, start, lead, c["how"] if plan is not None else "--cycle", plan)
     if plan is not None:
         print(f"woof-nam fetch: {c['line']}; case folder {case_dir}", flush=True)
     cfg = config.load(a.config) if a.config else config.load()

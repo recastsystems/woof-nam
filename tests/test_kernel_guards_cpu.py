@@ -41,14 +41,20 @@ def test_switch_off_reads_the_released_text():
 def test_only_these_files_carry_guards():
     marked = sorted(p.name for p in KDIR.glob("*.cu*")
                     if f"#ifdef {kernels.KERNEL_GUARDS_DEFINE}" in p.read_bytes().decode("utf-8"))
-    assert marked == sorted(RELEASED), marked
+    # the binary32 per-band short-wave (NAMGPU_FAST_MATH=1) carries the guards of the spcvrtc routine it holds; its
+    # released text (default_text) does not
+    assert marked == sorted(set(RELEASED) | {"rrtm_sw_spcvrtc_bands.cuh"}), marked
+    bands = (KDIR / "rrtm_sw_spcvrtc_bands.cuh").read_bytes().decode("utf-8")
+    assert f"#ifdef {kernels.KERNEL_GUARDS_DEFINE}" not in kernels.default_text(bands)
 
 
 def test_switch_is_exactly_one(monkeypatch):
     define = f"-D{kernels.KERNEL_GUARDS_DEFINE}"
     monkeypatch.delenv(kernels.KERNEL_GUARDS_ENV, raising=False)
+    monkeypatch.setenv(kernels.FAST_KERNELS_ENV, "0")             # the released kernels: no fast define either
     assert not kernels.kernel_guards() and define not in kernels.options()
-    assert kernels.options() == kernels.OPTIONS
+    # the released kernels with the always-on pins (NAMGPU_PINNED_FMA: the contractions NVRTC versions choose otherwise)
+    assert kernels.options() == kernels.OPTIONS + (f"-D{kernels.PINNED_FMA_DEFINE}",)
     for val, on in (("1", True), (" 1 ", True), ("0", False), ("true", False), ("", False), ("yes", False)):
         monkeypatch.setenv(kernels.KERNEL_GUARDS_ENV, val)
         assert kernels.kernel_guards() is on, val
@@ -98,9 +104,9 @@ def test_every_shortwave_module_follows_the_switch(monkeypatch):
     define = f"-D{kernels.KERNEL_GUARDS_DEFINE}"
     for val, on in (("1", True), ("0", False)):
         monkeypatch.setenv(kernels.KERNEL_GUARDS_ENV, val)
-        for build in (one._band_module, many._module):
-            build.cache_clear()
+        for build, clear in ((one._band_module, one._band_module.cache_clear), (many._module, many._module_opts.cache_clear)):
+            clear()
             seen.clear()
             build()
             assert seen and (define in seen[-1]) is on, (build.__module__, val, seen)
-            build.cache_clear()
+            clear()

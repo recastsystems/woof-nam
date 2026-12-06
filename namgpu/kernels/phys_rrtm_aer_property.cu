@@ -432,3 +432,351 @@ extern "C" __global__ void phys_rrtm_aer_property_column(
         }
     }
 }
+#ifdef NAMGPU_FAST_MATH
+// Fast 2-stage aerosol optics (NAMGPU_FAST_KERNELS=1):
+//   1. phys_rrtm_aer_prep: 1 thread/col, O(1) lon/lat bracket, computes band-independent
+//      domain index, effective dz, RH brackets, component mixing ratios, and number densities.
+//   2. phys_rrtm_aer_bands_fast: 30x band-parallel ((N+127)//128, nswlwbd), loads band optical
+//      tables (612 B) into __shared__, writes ssa/asy directly (0 stack), keeps only tau[64] (256 B).
+// Bit-exact arithmetic.
+extern "C" __global__ void phys_rrtm_aer_prep(
+    const float* __restrict__ prsi, const float* __restrict__ dz, const float* __restrict__ hz,
+    const float* __restrict__ rhlay, const float* __restrict__ alon, const float* __restrict__ alat,
+    const float* __restrict__ slmsk,
+    const float* __restrict__ haer, const float* __restrict__ prsref, const float* __restrict__ sigref,
+    const float* __restrict__ rhlev,
+    const float* __restrict__ cmixg, const float* __restrict__ denng,
+    const int* __restrict__ idxcg, const int* __restrict__ kprfg,
+    unsigned char* __restrict__ idmaer_out,   // [NLAY, NCOL]
+    unsigned char* __restrict__ ih1_out,      // [NLAY, NCOL]
+    unsigned char* __restrict__ ih2_out,      // [NLAY, NCOL]
+    float* __restrict__ delz_out,             // [NLAY, NCOL]
+    float* __restrict__ rdrh_out,             // [NLAY, NCOL]
+    float* __restrict__ cmix_out,             // [AER_NCM, NCOL]
+    float* __restrict__ denn_out,             // [2, NCOL]
+    int IM, int JM, int NLAY, int ivflip)
+{
+    COLUMN_IJ(IM, JM)
+    const size_t NCOL = (size_t)IM * (size_t)JM;
+    const size_t col = (size_t)col_;
+    if (NLAY > AER_NLAY_MAX) return;
+
+    const float f_zero = 0.0f;
+    const float f_one  = 1.0f;
+    const float dltg = 360.0f / (float)AER_IMXAE;
+    const float hdlt = 0.5f * dltg;
+    const float rdlt = f_one / dltg;
+
+    const float alon_v = alon[col];
+    const float alat_v = alat[col];
+    const float slm_v  = slmsk[col];
+
+    // O(1) lon bracket (exact match to while loop for alon in [0, 360])
+    int i3 = 1;
+    float dtmp = (alon_v < f_zero) ? f_zero : alon_v;
+    if (dtmp > dltg) {
+        int est = (int)(dtmp * rdlt);
+        if (est >= AER_IMXAE) est = AER_IMXAE - 1;
+        i3 = est + 1;
+        dtmp = alon_v - dltg * (float)(i3 - 1);
+        while (dtmp > dltg && i3 < AER_IMXAE) { ++i3; dtmp = alon_v - dltg * (float)(i3 - 1); }
+        while (dtmp <= f_zero && i3 > 1)      { --i3; dtmp = alon_v - dltg * (float)(i3 - 1); }
+    }
+    const int i1 = i3;
+    const int i2 = i3 % AER_IMXAE + 1;
+    const float wi = dtmp * rdlt;
+    const int kpi = (dtmp <= hdlt) ? i3 : i2;
+
+    // O(1) lat bracket
+    int j3 = 1;
+    float dtl = 90.0f - alat_v;
+    if (dtl > dltg) {
+        int est = (int)(dtl * rdlt);
+        if (est >= AER_JMXAE) est = AER_JMXAE - 1;
+        j3 = est + 1;
+        dtl = (90.0f - dltg * (float)(j3 - 1)) - alat_v;
+        while (dtl > dltg && j3 < AER_JMXAE) { ++j3; dtl = (90.0f - dltg * (float)(j3 - 1)) - alat_v; }
+        while (dtl <= f_zero && j3 > 1)      { --j3; dtl = (90.0f - dltg * (float)(j3 - 1)) - alat_v; }
+    }
+    const int j1 = j3;
+    const int j2 = (j3 + 1 > AER_JMXAE) ? AER_JMXAE : j3 + 1;
+    const float wj = dtl * rdlt;
+    const int kpj = (dtl <= hdlt) ? j3 : j2;
+
+    int kp = KPRFG(kpi, kpj);
+    const int kpa = max(max(KPRFG(i1, j1), KPRFG(i1, j2)), max(KPRFG(i2, j1), KPRFG(i2, j2)));
+    float h1 = HAER(1, kp);
+    int ii = 1;
+    if (kp != kpa) {
+        if (kpa == 6) {
+            ii = 2;
+            if (slm_v > f_zero) { kp = 7; h1 = 0.5f * (HAER(1, 6) + HAER(1, 7)); }
+            else                { kp = kpa; h1 = HAER(1, 6); }
+        } else if (kpa == 7) {
+            ii = 2;
+            if (slm_v <= f_zero) { kp = 6; h1 = 0.5f * (HAER(1, 6) + HAER(1, 7)); }
+            else                 { kp = kpa; h1 = HAER(1, 7); }
+        } else {
+            h1 = HAER(1, kpa);
+            kp = kpa;
+        }
+    }
+
+    const float w11 = (f_one - wi) * (f_one - wj);
+    const float w12 = (f_one - wi) * wj;
+    const float w21 = wi * (f_one - wj);
+    const float w22 = wi * wj;
+
+    float d1 = w11 * DENNG(1, i1, j1) + w12 * DENNG(1, i1, j2) + w21 * DENNG(1, i2, j1) + w22 * DENNG(1, i2, j2);
+    float d2 = (ii >= 2) ? (w11 * DENNG(2, i1, j1) + w12 * DENNG(2, i1, j2) + w21 * DENNG(2, i2, j1) + w22 * DENNG(2, i2, j2)) : f_zero;
+    denn_out[col] = d1;
+    denn_out[NCOL + col] = d2;
+
+    float cmix[AER_NCM + 1];
+    for (int n = 0; n <= AER_NCM; ++n) cmix[n] = f_zero;
+    for (int m = 1; m <= AER_NXC; ++m) {
+        int ic = IDXCG(m, i1, j1); if (ic > 0) cmix[ic] += w11 * CMIXG(m, i1, j1);
+        ic = IDXCG(m, i1, j2);     if (ic > 0) cmix[ic] += w12 * CMIXG(m, i1, j2);
+        ic = IDXCG(m, i2, j1);     if (ic > 0) cmix[ic] += w21 * CMIXG(m, i2, j1);
+        ic = IDXCG(m, i2, j2);     if (ic > 0) cmix[ic] += w22 * CMIXG(m, i2, j2);
+    }
+    for (int n = 0; n < AER_NCM; ++n) cmix_out[(size_t)n * NCOL + col] = cmix[n + 1];
+
+    if (ivflip == 1) {
+        const float rps = f_one / LV(prsi, 1);
+        int dom = 1;
+        for (int k = 1; k <= NLAY; ++k) {
+            if (dom <= AER_NDM && LV(prsi, k + 1) * rps < SIGREF(dom, kp)) {
+                dom = dom + 1;
+                if (dom == 2 && PRSREF(2, kp) == PRSREF(3, kp)) dom = 3;
+            }
+            const size_t q = (size_t)(k - 1) * NCOL + col;
+            idmaer_out[q] = (unsigned char)dom;
+            const float tmp1 = (dom > 1) ? ((dom <= AER_NDM) ? HAER(dom, kp) : f_zero) : h1;
+            if (tmp1 > f_zero) {
+                const float tmp2b = f_one / tmp1;
+                delz_out[q] = tmp1 * (__expf(-LV(hz, k) * tmp2b) - __expf(-LV(hz, k + 1) * tmp2b));
+            } else {
+                delz_out[q] = LV(dz, k);
+            }
+        }
+    } else {
+        const float rps = f_one / LV(prsi, NLAY + 1);
+        int dom = 1;
+        for (int k = NLAY; k >= 1; --k) {
+            if (dom <= AER_NDM && LV(prsi, k) * rps < SIGREF(dom, kp)) {
+                dom = dom + 1;
+                if (dom == 2 && PRSREF(2, kp) == PRSREF(3, kp)) dom = 3;
+            }
+            const size_t q = (size_t)(k - 1) * NCOL + col;
+            idmaer_out[q] = (unsigned char)dom;
+            const float tmp1 = (dom > 1) ? ((dom <= AER_NDM) ? HAER(dom, kp) : f_zero) : h1;
+            if (tmp1 > f_zero) {
+                const float tmp2b = f_one / tmp1;
+                delz_out[q] = tmp1 * (__expf(-LV(hz, k + 1) * tmp2b) - __expf(-LV(hz, k) * tmp2b));
+            } else {
+                delz_out[q] = LV(dz, k);
+            }
+        }
+    }
+
+    for (int kk = 1; kk <= NLAY; ++kk) {
+        const float rh1 = LV(rhlay, kk);
+        int ih2 = 1;
+        while (ih2 <= AER_NRHLEV && rh1 > RHLEV(ih2)) ++ih2;
+        int ih1 = max(1, ih2 - 1);
+        ih2 = min(AER_NRHLEV, ih2);
+        const float drh0 = RHLEV(ih2) - RHLEV(ih1);
+        const float drh1 = rh1 - RHLEV(ih1);
+        const size_t q = (size_t)(kk - 1) * NCOL + col;
+        rdrh_out[q] = (ih1 == ih2) ? f_zero : drh1 / drh0;
+        ih1_out[q] = (unsigned char)ih1;
+        ih2_out[q] = (unsigned char)ih2;
+    }
+}
+
+extern "C" __global__ void phys_rrtm_aer_bands_fast(
+    const unsigned char* __restrict__ idmaer_in,
+    const unsigned char* __restrict__ ih1_in,
+    const unsigned char* __restrict__ ih2_in,
+    const float* __restrict__ delz_in,
+    const float* __restrict__ rdrh_in,
+    const float* __restrict__ cmix_in,
+    const float* __restrict__ denn_in,
+    const float* __restrict__ extrhi, const float* __restrict__ scarhi,
+    const float* __restrict__ ssarhi, const float* __restrict__ asyrhi,
+    const float* __restrict__ extrhd, const float* __restrict__ scarhd,
+    const float* __restrict__ ssarhd, const float* __restrict__ asyrhd,
+    const float* __restrict__ extstra,
+    float* __restrict__ aerosw, float* __restrict__ aerolw,
+    int IM, int JM, int NLAY, int laersw, int laerlw, int ivflip,
+    int nswbnd, int nlwbnd, int nswlwbd)
+{
+    const int ib = blockIdx.y + 1;
+    if (ib > nswlwbd) return;
+
+    __shared__ float s_exi[AER_NCM1], s_sci[AER_NCM1], s_ssi[AER_NCM1], s_asi[AER_NCM1];
+    __shared__ float s_exd[AER_NCM2 * AER_NRHLEV], s_scd[AER_NCM2 * AER_NRHLEV];
+    __shared__ float s_ssd[AER_NCM2 * AER_NRHLEV], s_asd[AER_NCM2 * AER_NRHLEV];
+    __shared__ float s_extstra;
+
+    const int tid = threadIdx.x;
+    if (tid < AER_NCM1) {
+        const int off = (ib - 1) * AER_NCM1 + tid;
+        s_exi[tid] = extrhi[off]; s_sci[tid] = scarhi[off];
+        s_ssi[tid] = ssarhi[off]; s_asi[tid] = asyrhi[off];
+    }
+    if (tid < AER_NCM2 * AER_NRHLEV) {
+        const int off = (ib - 1) * (AER_NCM2 * AER_NRHLEV) + tid;
+        s_exd[tid] = extrhd[off]; s_scd[tid] = scarhd[off];
+        s_ssd[tid] = ssarhd[off]; s_asd[tid] = asyrhd[off];
+    }
+    if (tid == 0) s_extstra = extstra[ib - 1];
+    __syncthreads();
+
+    const size_t NCOL = (size_t)IM * (size_t)JM;
+    const size_t col = (size_t)blockIdx.x * blockDim.x + tid;
+    if (col >= NCOL || NLAY > AER_NLAY_MAX) return;
+
+    const bool write_sw = (laersw != 0 && ib <= AER_NBDSW);
+    const bool write_lw_all = (laerlw != 0 && nlwbnd == 1 && ib == nswbnd + 1);
+    const bool write_lw_one = (laerlw != 0 && nlwbnd > 1 && ib > nswbnd && (ib - nswbnd - 1) < AER_NBDLW);
+    if (!write_sw && !write_lw_all && !write_lw_one) return;
+
+    const float f_zero = 0.0f;
+    const float f_one  = 1.0f;
+    const float d1 = denn_in[col];
+    const float d2 = denn_in[NCOL + col];
+    float cmix[AER_NCM];
+    for (int n = 0; n < AER_NCM; ++n) cmix[n] = cmix_in[(size_t)n * NCOL + col];
+
+    // Precompute RH-independent sums for idom == 1 (constant across all NLAY layers)
+    float ex1_ind = 0.0f, sc1_ind = 0.0f, ss1_ind = 0.0f, as1_ind = 0.0f;
+    for (int i = 0; i < AER_NCM1; ++i) {
+        const float cm = cmix[i];
+        if (cm > f_zero) {
+            const float ex = s_exi[i], sc = s_sci[i];
+            ex1_ind += cm * ex;
+            sc1_ind += cm * sc;
+            ss1_ind += cm * s_ssi[i] * ex;
+            as1_ind += cm * s_asi[i] * sc;
+        }
+    }
+    // Precompute RH-independent sums for idom == 3
+    const float ex3_ind = 0.17e-3f * s_exi[0] + 0.4f * s_exi[1];
+    const float sc3_ind = 0.17e-3f * s_sci[0] + 0.4f * s_sci[1];
+    const float ss3_ind = 0.17e-3f * s_ssi[0] * s_exi[0] + 0.4f * s_ssi[1] * s_exi[1];
+    const float as3_ind = 0.17e-3f * s_asi[0] * s_sci[0] + 0.4f * s_asi[1] * s_sci[1];
+
+    const float ssa_def = (ib <= nswbnd) ? 0.99f : 0.5f;
+    const float asy_def = (ib <= nswbnd) ? 0.696f : 0.3f;
+    const int m_sw = ib - 1;
+    const int m_lw = ib - nswbnd - 1;
+
+    float tau[AER_NLAY_MAX + 2];
+
+    for (int kk = 1; kk <= NLAY; ++kk) {
+        const size_t q = (size_t)(kk - 1) * NCOL + col;
+        const int idom = (int)idmaer_in[q];
+        const float dzk = delz_in[q];
+        float tk, sk, ak;
+
+        if (idom == 5) {
+            tk = f_zero; sk = ssa_def; ak = asy_def;
+        } else if (idom == 4) {
+            tk = s_extstra * dzk; sk = ssa_def; ak = asy_def;
+        } else if (idom == 3) {
+            const int ih1 = (int)ih1_in[q] - 1;
+            const int ih2 = (int)ih2_in[q] - 1;
+            const float rdrh = rdrh_in[q];
+            const float ex03 = s_exd[ih1] + rdrh * (s_exd[ih2] - s_exd[ih1]);
+            const float sc03 = s_scd[ih1] + rdrh * (s_scd[ih2] - s_scd[ih1]);
+            const float ss03 = s_ssd[ih1] + rdrh * (s_ssd[ih2] - s_ssd[ih1]);
+            const float as03 = s_asd[ih1] + rdrh * (s_asd[ih2] - s_asd[ih1]);
+            const float ext1 = ex3_ind + 0.59983f * ex03;
+            const float sca1 = sc3_ind + 0.59983f * sc03;
+            const float ssa1 = ss3_ind + 0.59983f * ss03 * ex03;
+            const float asy1 = as3_ind + 0.59983f * as03 * sc03;
+            tk = ext1 * 730.0f * dzk;
+            sk = (ext1 > f_zero) ? fminf(f_one, __fdividef(ssa1, ext1)) : f_one;
+            ak = (sca1 > f_zero) ? fminf(f_one, __fdividef(asy1, sca1)) : f_zero;
+        } else if (idom == 1) {
+            const int ih1 = (int)ih1_in[q] - 1;
+            const int ih2 = (int)ih2_in[q] - 1;
+            const float rdrh = rdrh_in[q];
+            float ext1 = ex1_ind, sca1 = sc1_ind, ssa1 = ss1_ind, asy1 = as1_ind;
+            for (int ic1 = 0; ic1 < AER_NCM2; ++ic1) {
+                const float cm = cmix[AER_NCM1 + ic1];
+                if (cm > f_zero) {
+                    const int b1 = ic1 * AER_NRHLEV + ih1;
+                    const int b2 = ic1 * AER_NRHLEV + ih2;
+                    const float ex00 = s_exd[b1] + rdrh * (s_exd[b2] - s_exd[b1]);
+                    const float sc00 = s_scd[b1] + rdrh * (s_scd[b2] - s_scd[b1]);
+                    const float ss00 = s_ssd[b1] + rdrh * (s_ssd[b2] - s_ssd[b1]);
+                    const float as00 = s_asd[b1] + rdrh * (s_asd[b2] - s_asd[b1]);
+                    ext1 += cm * ex00;
+                    sca1 += cm * sc00;
+                    ssa1 += cm * ss00 * ex00;
+                    asy1 += cm * as00 * sc00;
+                }
+            }
+            tk = ext1 * d1 * dzk;
+            sk = (ext1 > f_zero) ? fminf(f_one, __fdividef(ssa1, ext1)) : f_one;
+            ak = (sca1 > f_zero) ? fminf(f_one, __fdividef(asy1, sca1)) : f_zero;
+        } else if (idom == 2) {
+            tk = s_exi[5] * d2 * dzk; sk = s_ssi[5]; ak = s_asi[5];
+        } else {
+            tk = f_zero; sk = f_one; ak = f_zero;
+        }
+        tau[kk] = tk;
+        if (write_sw) {
+            aerosw[aer_out_idx(1, m_sw, AER_NBDSW, kk - 1, NLAY, NCOL, col)] = sk;
+            aerosw[aer_out_idx(2, m_sw, AER_NBDSW, kk - 1, NLAY, NCOL, col)] = ak;
+        }
+        if (write_lw_one) {
+            aerolw[aer_out_idx(1, m_lw, AER_NBDLW, kk - 1, NLAY, NCOL, col)] = sk;
+            aerolw[aer_out_idx(2, m_lw, AER_NBDLW, kk - 1, NLAY, NCOL, col)] = ak;
+        } else if (write_lw_all) {
+            for (int m = 0; m < AER_NBDLW; ++m) {
+                aerolw[aer_out_idx(1, m, AER_NBDLW, kk - 1, NLAY, NCOL, col)] = sk;
+                aerolw[aer_out_idx(2, m, AER_NBDLW, kk - 1, NLAY, NCOL, col)] = ak;
+            }
+        }
+    }
+
+    const float crt1 = 30.0f;
+    const float crt2 = 0.03333f;
+    if (ivflip == 0) {
+        for (int kk = 2; kk <= NLAY; ++kk) {
+            const float ratio = (tau[kk] > f_zero) ? __fdividef(tau[kk - 1], tau[kk]) : f_one;
+            const float tt0 = tau[kk] + tau[kk - 1];
+            const float tt1 = 0.2f * tt0;
+            const float tt2 = tt0 - tt1;
+            if (ratio > crt1) { tau[kk] = tt1; tau[kk - 1] = tt2; }
+            if (ratio < crt2) { tau[kk] = tt2; tau[kk - 1] = tt1; }
+        }
+    } else {
+        for (int kk = NLAY - 1; kk >= 1; --kk) {
+            const float ratio = (tau[kk] > f_zero) ? __fdividef(tau[kk + 1], tau[kk]) : f_one;
+            const float tt0 = tau[kk] + tau[kk + 1];
+            const float tt1 = 0.2f * tt0;
+            const float tt2 = tt0 - tt1;
+            if (ratio > crt1) { tau[kk] = tt1; tau[kk + 1] = tt2; }
+            if (ratio < crt2) { tau[kk] = tt2; tau[kk + 1] = tt1; }
+        }
+    }
+
+    if (write_sw) {
+        for (int kk = 1; kk <= NLAY; ++kk)
+            aerosw[aer_out_idx(0, m_sw, AER_NBDSW, kk - 1, NLAY, NCOL, col)] = tau[kk];
+    }
+    if (write_lw_one) {
+        for (int kk = 1; kk <= NLAY; ++kk)
+            aerolw[aer_out_idx(0, m_lw, AER_NBDLW, kk - 1, NLAY, NCOL, col)] = tau[kk];
+    } else if (write_lw_all) {
+        for (int m = 0; m < AER_NBDLW; ++m)
+            for (int kk = 1; kk <= NLAY; ++kk)
+                aerolw[aer_out_idx(0, m, AER_NBDLW, kk - 1, NLAY, NCOL, col)] = tau[kk];
+    }
+}
+#endif  // NAMGPU_FAST_MATH

@@ -87,3 +87,59 @@ def test_batch_chosen_under_the_door_cap_fits_it(card32, grid):
     hrows = plan[0][1] - plan[0][0]
     measured_per_row_col = max(ROW_BYTES_B1, ROW_BYTES_B2) / 215
     assert used + hrows * g["im"] * measured_per_row_col <= cap, (grid, b, hrows, cap)
+
+
+def test_the_fit_path_never_takes_the_taller_batches(monkeypatch):
+    """The 320-row batches of the fast kernels are a full-path choice (<= 384 x 400); on the fit path a batch stays
+    within phys-rrtm-lw-lwrad's JC_DEFAULT rows however much memory is free."""
+    from namgpu import kernels
+    from namgpu.physics.rrtm import phys_rrtm_lw_lwrad as lwr
+    monkeypatch.delenv("NAMGPU_FAST_KERNELS", raising=False)
+    monkeypatch.setattr(kernels, "LAUNCH_HOOK", None)
+    monkeypatch.setenv("NAMGPU_RRTM_POOL_GIB", "1000")
+    jm, im, rows = 330, 328, 8
+    nw = len(rrtm_call.rrtm_chunk.windows(jm, rows))
+    for fit, cap in ((True, lwr.JC_DEFAULT), (False, 320)):
+        b = rrtm_call.batch_count(jm, im, rows, nw, fit, used=0, held=0, free=1000 * GIB, ceiling=0)
+        height = max(w1 - w0 for (w0, w1, _a, _b, _w) in rrtm_call.batches(jm, rows, b))
+        assert height <= cap, (fit, b, height)
+        if not fit:
+            assert height > lwr.JC_DEFAULT, (b, height)       # the full path does take the taller batches
+
+
+def _resume_ctx(monkeypatch, plan, chunk):
+    from types import SimpleNamespace
+    from namgpu import devmem
+    tables = {rrtm_call.PLAN_KEY: plan}
+    if chunk:
+        tables[rrtm_call.KEY_CHUNK] = object()
+    monkeypatch.delenv("NAMGPU_RRTM_BATCH", raising=False)
+    monkeypatch.setattr(devmem, "_STATE", {"pool": SimpleNamespace(used_bytes=lambda: 0, total_bytes=lambda: 0),
+                                           "ceiling": 0})
+    return SimpleNamespace(tables=tables)
+
+
+def test_a_resume_with_other_rows_plans_its_batch_again(monkeypatch):
+    """Fail-first (published 0.3.1): the full path kept B from the restart set's plan even when the run's radiation rows
+    differ from the set's (the door picks the rows afresh from the card's free memory). A 700 km nest set written with
+    16 rows and resumed with 32 stopped with "122 rows > JC_DEFAULT 64". Now B is kept only inside one run (its chunk
+    context is there, for the same rows); a resumed run plans it again, as a fresh start does."""
+    import sys
+    from types import SimpleNamespace
+    free = {"b": 20 * GIB}
+    monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(
+        get_default_memory_pool=lambda: None,
+        cuda=SimpleNamespace(runtime=SimpleNamespace(memGetInfo=lambda: (free["b"], 24 * GIB)))))
+    jm, im = 234, 201
+    kept = {"rows": 16, "b": 12, "chunks": 2, "chunk_rows": 182}
+    ctx = _resume_ctx(monkeypatch, kept, chunk=False)
+    b = rrtm_call.batch_windows(ctx, jm, im, 32, False)
+    plan = rrtm_call.batches(jm, 32, b)
+    assert b != 12 and max(w1 - w0 for (w0, w1, _a, _b, _w) in plan) <= 320, b
+    # inside one run (the chunk context is kept, the same rows) B is kept
+    ctx = _resume_ctx(monkeypatch, {"rows": 32, "b": 3, "chunks": 3, "chunk_rows": 90}, chunk=True)
+    assert rrtm_call.batch_windows(ctx, jm, im, 32, False) == 3
+    # the same rows after a resume (no chunk context): planned again from the memory free now
+    ctx = _resume_ctx(monkeypatch, {"rows": 32, "b": 7, "chunks": 2, "chunk_rows": 182}, chunk=False)
+    assert rrtm_call.batch_windows(ctx, jm, im, 32, False) == rrtm_call.batch_count(
+        jm, im, 32, len(rrtm_call.rrtm_chunk.windows(jm, 32)), False, used=0, held=0, free=20 * GIB, ceiling=0)

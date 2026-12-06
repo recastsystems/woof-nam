@@ -165,8 +165,14 @@ def batch_windows(ctx, jm: int, im: int, rows: int, fit: bool) -> int:
         return max(1, min(int(forced), nw))
     if nw == 1 or rows * im > _swr.NC_DEFAULT or rows < rrtm_chunk.MIN_ROWS:
         return 1
-    if not fit and ctx.tables.get(PLAN_KEY) is not None:
-        return int(ctx.tables[PLAN_KEY]["b"])          # full path: the chunk context is kept, so B is kept
+    last = ctx.tables.get(PLAN_KEY)
+    if (not fit and last is not None and int(last.get("rows", -1)) == int(rows)
+            and ctx.tables.get(KEY_CHUNK) is not None):
+        # full path: the chunk context of this run is kept, so B is kept. Not across a resume (the set leaves the
+        # chunk context out, restart.TRANSIENT_TABLES) nor for other rows: the kept B was chosen for the rows and the
+        # card of the run that wrote the set. Defect fixed (0.3.1): a set written with 16 rows, resumed with 32, kept
+        # B and stopped (122 rows > JC_DEFAULT 64). B decides only the launch shape, not the words.
+        return int(last["b"])
     import cupy as cp
     from namgpu import devmem
     try:
@@ -194,7 +200,11 @@ def batch_count(jm: int, im: int, rows: int, nw: int, fit: bool, *, used: int, h
     # phys-rrtm-lw-lwrad takes at most JC_DEFAULT rows per chunk (its scratch is sized per chunk; larger domains go
     # through rrtm_call), so a batch is never taller than that
     from namgpu.physics.rrtm import phys_rrtm_lw_lwrad as _lwr
-    rows_max = min((cap - used) / per_row, float(_lwr.JC_DEFAULT))
+    from namgpu import kernels as _k
+    jc_cap = float(_lwr.JC_DEFAULT)
+    if not fit and _k.fast_kernels() and _k.LAUNCH_HOOK is None and jm <= 384 and im <= 400:
+        jc_cap = 320.0
+    rows_max = min((cap - used) / per_row, jc_cap)
     if rows_max < rows + (rows - 2):
         return 1
     b = max(1, min(nw, 1 + int((rows_max - rows) // (rows - 2))))

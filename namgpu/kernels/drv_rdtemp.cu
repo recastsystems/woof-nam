@@ -141,6 +141,109 @@ __device__ __forceinline__ void rd_zenith_header(float times, int ihrst,
 // IHRST (START_HOUR) -> ihrst, leap_seen (the sticky leap flag of MONTH(2)), GLAT/GLON (radians),
 // CZEN (written on the tile), CZMEAN, T (inout), RSWTT, RLWTT, lim (loop-limit table).
 // Shapes: GLAT/GLON/CZEN/CZMEAN [JM,IM]; T/RSWTT/RLWTT [LM,JM,IM].
+#ifdef NAMGPU_FAST_KERNELS
+__device__ __forceinline__ void rdtemp_apply_body(
+                                        const int ntsd, const float dt,
+                                        const int julday, const int julyr, const int ihrst,
+                                        const int leap_seen,
+                                        const float* __restrict__ glat,
+                                        const float* __restrict__ glon,
+                                        float* __restrict__ czen,
+                                        const float* __restrict__ czmean,
+                                        float* __restrict__ t,
+                                        const float* __restrict__ rswtt,
+                                        const float* __restrict__ rlwtt,
+                                        const int im, const int jm, const int lm,
+                                        const int* __restrict__ lim,
+                                        const int JOFF,
+                                        const int i0, const int j0) {
+
+    // ZENITH loops MYIS..MYIE x MYJS..MYJE, which RDTEMP passes as ITS..ITE x JTS..JTE; the
+    // RDTEMP copy loop writes CZEN and FACTR on the same range. Cells outside keep their value.
+    const bool in_tile = (i0 >= lim[DL_ITS] - 1) && (i0 <= lim[DL_ITE] - 1) &&
+                         (j0 + JOFF >= lim[DL_JTS] - 1) && (j0 + JOFF <= lim[DL_JTE] - 1);
+    if (!in_tile) return;
+
+    int jmonth, jday;
+    rd_cal_mon_day(julday, julyr, leap_seen, &jmonth, &jday);
+    const float times = (float)ntsd * dt;
+
+    float dec, hrang, dayi;
+    rd_zenith_header(times, ihrst, jmonth, jday, julyr, leap_seen, &dec, &hrang, &dayi);
+
+    const size_t ij = IDX2(i0, j0, im);
+    const float xlat = glat[ij];
+    const float xlon = glon[ij];
+    const float hrlcl = hrang + xlon + RD_PI2;
+    float sinalt = sinf(dec) * sinf(xlat) + cosf(dec) * cosf(hrlcl) * cosf(xlat);
+    if (sinalt < 0.0f) sinalt = 0.0f;
+    czen[ij] = sinalt;
+
+    float factr;
+    if (czmean[ij] > 0.0f) {
+        factr = sinalt / czmean[ij];
+    } else {
+        factr = 0.0f;
+    }
+
+    // DO J=JTS_B1,JTE_B1 / DO I=ITS_B1,ITE_B1 (1-based values from the drv-loop-limits table).
+    // B1 is inside the tile by construction of the table (its_b1 >= its, ite_b1 <= ite).
+    const bool in_b1 = (i0 >= lim[DL_ITS_B1] - 1) && (i0 <= lim[DL_ITE_B1] - 1) &&
+                       (j0 + JOFF >= lim[DL_JTS_B1] - 1) && (j0 + JOFF <= lim[DL_JTE_B1] - 1);
+    if (in_b1) {
+        for (int l0 = 0; l0 < lm; l0++) {
+            const size_t idx = IDX3(i0, j0, l0, im, jm);
+            const float ttndkl = rswtt[idx] * factr + rlwtt[idx];
+            t[idx] = t[idx] + ttndkl * dt;
+        }
+    }
+}
+
+
+extern "C" __global__ void rdtemp_apply(const int ntsd, const float dt,
+                                        const int julday, const int julyr, const int ihrst,
+                                        const int leap_seen,
+                                        const float* __restrict__ glat,
+                                        const float* __restrict__ glon,
+                                        float* __restrict__ czen,
+                                        const float* __restrict__ czmean,
+                                        float* __restrict__ t,
+                                        const float* __restrict__ rswtt,
+                                        const float* __restrict__ rlwtt,
+                                        const int im, const int jm, const int lm,
+                                        const int* __restrict__ lim,
+                                        const int JOFF) {
+    COLUMN_IJ(im, jm)
+    rdtemp_apply_body(ntsd, dt, julday, julyr, ihrst, leap_seen,
+                      glat, glon, czen, czmean, t, rswtt, rlwtt,
+                      im, jm, lm, lim, JOFF, i0, j0);
+}
+
+extern "C" __global__ void rdtemp_apply_ptr(const int* __restrict__ ntsd_ptr, const float dt,
+                                            const int julday, const int julyr, const int ihrst,
+                                            const int leap_seen,
+                                            const float* __restrict__ glat,
+                                            const float* __restrict__ glon,
+                                            float* __restrict__ czen,
+                                            const float* __restrict__ czmean,
+                                            float* __restrict__ t,
+                                            const float* __restrict__ rswtt,
+                                            const float* __restrict__ rlwtt,
+                                            const int im, const int jm, const int lm,
+                                            const int* __restrict__ lim,
+                                            const int JOFF) {
+    COLUMN_IJ(im, jm)
+    rdtemp_apply_body(ntsd_ptr[0], dt, julday, julyr, ihrst, leap_seen,
+                      glat, glon, czen, czmean, t, rswtt, rlwtt,
+                      im, jm, lm, lim, JOFF, i0, j0);
+}
+
+extern "C" __global__ void rdtemp_set_int32(int* __restrict__ dst, const int val) {
+    if (blockIdx.x == 0 && threadIdx.x == 0) {
+        dst[0] = val;
+    }
+}
+#else  // NAMGPU_FAST_KERNELS
 extern "C" __global__ void rdtemp_apply(const int ntsd, const float dt,
                                         const int julday, const int julyr, const int ihrst,
                                         const int leap_seen,
@@ -196,3 +299,4 @@ extern "C" __global__ void rdtemp_apply(const int ntsd, const float dt,
         }
     }
 }
+#endif  // NAMGPU_FAST_KERNELS

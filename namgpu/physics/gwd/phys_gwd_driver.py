@@ -94,6 +94,11 @@ def run(ctx):
     dtphs = np.float32(NPHS * ctx.dt)
     imx = np.int32(im - 1)                 # GLOBAL = false: IMX = IDE - 1 (IDE == im, see note)
 
+    if kernels.fast_math() and kernels.LAUNCH_HOOK is None:
+        st["DUDT_GWD"].fill(0)
+        st["DVDT_GWD"].fill(0)
+        ugwd.fill(0)
+        vgwd.fill(0)
     k = kernels.get(UNIT, KERNEL)
     k(kernels.grid_cols(im, jm), kernels.BLOCK_COL, (
         st["DUDT_GWD"], st["DVDT_GWD"],

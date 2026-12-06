@@ -1,0 +1,30 @@
+# The card tests: every test file with a part that runs only on a CUDA card. tools/card_tests.sh GROUP runs a group
+# with WOOF_NAM_GPU_TESTS=1; the release gate runs every group, on two card types where the group fits them.
+# tests/test_card_tests_list.py fails when a test file with a card part is in no group here.
+# GROUP      FILE                                   needs
+kernels      test_tqadjust_fast_gpu.py              a card (about 8 GB for the whole group)
+kernels      test_boundary_blend_fused_gpu.py       a card
+kernels      test_bnd_bocoh_blend_bitexact_gpu.py   a card (strip widths 2 to 12, up to 954 x 835 x 60)
+kernels      test_step_graphs_gpu.py                a card
+kernels      test_sw_fast_layouts_gpu.py            a card
+kernels      test_lw_direct_planes_gpu.py           a card
+kernels      test_lw_rtrnmr_bands_gpu.py            a card
+kernels      test_sw_band_gpu.py                    a card
+kernels      test_sw_spcvrtc_bands_gpu.py           a card
+kernels      test_sm100_spcvrtc_ttblex_gpu.py       a card
+kernels      test_ring_fill_gpu.py                  a card
+kernels      test_boundary_launch.py                a card for its card part
+kernels      test_vsound_col60.py                   a card for its card part
+kernels      test_ring_fill_pole.py                 a card (CuPy)
+kernels      test_open_water_tg.py                  a card (CuPy)
+kernels      test_sea_ice_column.py                 a card (CuPy)
+kernels      test_twoway_kernels.py                 a card for its card part (CuPy)
+kernels      test_mslet_on_card.py                  a card for its card part (CuPy)
+kernels      test_boco_audit.py                     a card for its card part (CuPy)
+kernels      test_devmem_ceiling.py                 a card for its card part (CuPy)
+kernels      test_arwen_adapter.py                  a card for its card part (CuPy)
+adjoint      test_ad_gpu.py                         a card of 24 GB (about 13 GB)
+adjoint      test_ad_nam_default_gpu.py             a card of 24 GB (about 13 GB)
+adjoint      test_ad_nam_default_cpu.py             a card for its card part (CuPy)
+adjoint32    test_ad_gpu_past_8192_columns.py       a card of 32 GB (skips below 30 GiB)
+realstate    test_fast_paths_real_state_gpu.py      a card and WOOF_NAM_TEST_RUN, a nest run folder with a restart set

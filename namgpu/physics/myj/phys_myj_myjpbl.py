@@ -36,6 +36,10 @@ import numpy as np
 from namgpu import kernels
 
 UNIT = "phys_myj_myjpbl"
+#: the binary32 copy under NAMGPU_FAST_MATH=1 only (kernels/phys_myj_myjpbl_fm.cu, 64-thread columns). Even compiled
+#: without its intrinsics it does not write the released words on every card (RTX 4090: the 700 km nest and the 12 km
+#: BMJ nest on the full path moved; RTX 5070 Ti: the 3 km nest on the fit path did not), so it is never the default.
+UNIT_FAST_MATH = "phys_myj_myjpbl_fm"
 KERNEL = "phys_myj_myjpbl_column"
 MAXL = 64           # MYJ_MAXL in kernels/phys_myj_myjpbl.cu
 
@@ -80,10 +84,13 @@ def run(ctx):
     if "HSTDV" not in st.fields:
         st.add("HSTDV", (jm, im))
 
-    kern = kernels.get(UNIT, KERNEL)
+    _fast = kernels.fast_math() and kernels.LAUNCH_HOOK is None
+    kern = kernels.get(UNIT_FAST_MATH if _fast else UNIT, KERNEL)
     scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
     with scope:
-        kern(kernels.grid_cols(im, jm), kernels.BLOCK_COL, (
+        _blk = (64, 1, 1) if _fast else kernels.BLOCK_COL
+        _grd = ((im * jm + 63) // 64, 1, 1) if _fast else kernels.grid_cols(im, jm)
+        kern(_grd, _blk, (
             i32(im), i32(jm), i32(lm),
             f32(cfg.dt), i32(cfg.nphs),
             rdth, rdq,

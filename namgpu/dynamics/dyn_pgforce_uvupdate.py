@@ -69,9 +69,24 @@ def run(ctx):
     restart = _restart_flag(ctx)
     update = (not ctx.first_step) or restart
 
-    kern = kernels.get(UNIT, KERNEL)
     grid = kernels.grid_2d(im, jm, lm)
     scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
+    if (not ctx.first_step) and update and kernels.fast_kernels() and kernels.LAUNCH_HOOK is None:
+        from namgpu import slab  # noqa: PLC0415
+        if slab.of(ctx) is None:
+            kern = kernels.get(UNIT, "dyn_pgforce_uvupdate_fused")
+            with scope:
+                kern(grid, kernels.BLOCK_2D, (
+                    st["PGX_3D"], st["PGY_3D"], st["PGNE_3D"], st["PGNW_3D"], st["PD"], rdxv,
+                    st["DSG2"], pdsg1, st["U"], st["V"], st["TCU"], st["TCV"],
+                    np.float32(rdyv), np.float32(ctx.dt),
+                    np.int32(im), np.int32(jm), np.int32(lm),
+                ))
+            ctx._pgforce_fused_updateuv = True
+            return
+
+    ctx._pgforce_fused_updateuv = False
+    kern = kernels.get(UNIT, KERNEL)
     with scope:
         kern(grid, kernels.BLOCK_2D, (
             st["PGX_3D"], st["PGY_3D"], st["PGNE_3D"], st["PGNW_3D"], st["PD"], rdxv,

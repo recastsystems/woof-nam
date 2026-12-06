@@ -145,12 +145,36 @@ extern "C" __global__ void phys_bmj_bmjdrv_column(
     const float dsp0ss = dsp0fs * fss;
     const float dsptss = dsptfs * fss;
 
+#ifdef NAMGPU_PINNED_FMA
+    // The released expressions with the contraction NVRTC 13.4.92 chose for compute capability 12.x written out:
+    // x - x*f as one fused multiply-add of the subtrahend's product. Both products are separate multiplies in the
+    // PTX, so ptxas picks which one to fuse; for 12.x NVRTC 13.5.37 picked otherwise, and the proof mode's words moved
+    // in the convecting columns (0.3.2 walk, the 12 km parent from its first hour). On 8.9 both NVRTC versions write
+    // the released words with the released text (measured), and its choice there is not this one, so other compute
+    // capabilities keep the released text.
+#if __CUDA_ARCH__ >= 1200
+    const float slopbl = __fmaf_rn(-dspbfl, fsl, dspbfl) / (1.0f - BMJ_EFIMN);
+    const float slop0l = __fmaf_rn(-dsp0fl, fsl, dsp0fl) / (1.0f - BMJ_EFIMN);
+    const float sloptl = __fmaf_rn(-dsptfl, fsl, dsptfl) / (1.0f - BMJ_EFIMN);
+    const float slopbs = __fmaf_rn(-dspbfs, fss, dspbfs) / (1.0f - BMJ_EFIMN);
+    const float slop0s = __fmaf_rn(-dsp0fs, fss, dsp0fs) / (1.0f - BMJ_EFIMN);
+    const float slopts = __fmaf_rn(-dsptfs, fss, dsptfs) / (1.0f - BMJ_EFIMN);
+#else
     const float slopbl = (dspbfl - dspbsl) / (1.0f - BMJ_EFIMN);
     const float slop0l = (dsp0fl - dsp0sl) / (1.0f - BMJ_EFIMN);
     const float sloptl = (dsptfl - dsptsl) / (1.0f - BMJ_EFIMN);
     const float slopbs = (dspbfs - dspbss) / (1.0f - BMJ_EFIMN);
     const float slop0s = (dsp0fs - dsp0ss) / (1.0f - BMJ_EFIMN);
     const float slopts = (dsptfs - dsptss) / (1.0f - BMJ_EFIMN);
+#endif
+#else  // NAMGPU_PINNED_FMA
+    const float slopbl = (dspbfl - dspbsl) / (1.0f - BMJ_EFIMN);
+    const float slop0l = (dsp0fl - dsp0sl) / (1.0f - BMJ_EFIMN);
+    const float sloptl = (dsptfl - dsptsl) / (1.0f - BMJ_EFIMN);
+    const float slopbs = (dspbfs - dspbss) / (1.0f - BMJ_EFIMN);
+    const float slop0s = (dsp0fs - dsp0ss) / (1.0f - BMJ_EFIMN);
+    const float slopts = (dsptfs - dsptss) / (1.0f - BMJ_EFIMN);
+#endif  // NAMGPU_PINNED_FMA
 
     // Fortran 272-277: tendencies zeroed; 279-282 raincv, pcpcol, psfc, ptop.
     float dqdt[BMJ_LM], dtdt[BMJ_LM], dudt[BMJ_LM], dvdt[BMJ_LM];

@@ -240,7 +240,7 @@ def _case(seed=0, lm=10, ratio=4, nxp=6, nyp=5, lnsh=2, lnsv=2):
 def test_boundary_kernels_match_reference():
     ctx_p, ctx_c, P, C, vc, (i_ps, j_ps, ratio) = _case()
     old = {k: cp.asnumpy(v) for k, v in ctx_c.bc.items()}
-    cpl = tw.Coupler(ctx_p, ctx_c, ratio, i_ps, j_ps, two_way=False)
+    cpl = tw.Coupler(ctx_p, ctx_c, ratio, i_ps, j_ps, two_way=False, sratio=ratio)   # the case's space ratio is its time ratio
     cpl.boundary()
     cp.cuda.Device().synchronize()
     recip = 1.0 / (6.25 * ratio)
@@ -327,7 +327,7 @@ def _update_ref(P, C, vc, pi, pj, ich, jch, ratio, wgt):
 @pytest.mark.parametrize("wgt", [1.0, 0.5])
 def test_two_way_kernels_match_reference(wgt):
     ctx_p, ctx_c, P, C, vc, (i_ps, j_ps, ratio) = _case(seed=3, nxp=10, nyp=9)
-    cpl = tw.Coupler(ctx_p, ctx_c, ratio, i_ps, j_ps, two_way=True, wgt=wgt)
+    cpl = tw.Coupler(ctx_p, ctx_c, ratio, i_ps, j_ps, two_way=True, wgt=wgt, sratio=ratio)
     assert cpl.npts > 0
     cpl.generate()
     cpl.update()

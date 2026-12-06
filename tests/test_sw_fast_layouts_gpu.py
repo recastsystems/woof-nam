@@ -1,4 +1,4 @@
-"""NAMGPU_FAST_KERNELS=1 in the short-wave seam (experimental, off by default), WOOF_NAM_GPU_TESTS=1 and a card.
+"""The fast kernels in the short-wave seam (on by default from 0.3.2) against NAMGPU_FAST_KERNELS=0, WOOF_NAM_GPU_TESTS=1 and a card.
 
 Two changes ride the switch: sw_seam._plane_major moves the SW optics from [column, level, plane] to
 [plane, level, 1, column] with kernels/rrtm_sw_transpose.cu instead of CuPy's transposed copy, and swrad's non-fit
@@ -44,7 +44,7 @@ def test_plane_major_moves_every_word(monkeypatch, launches, fast):
     if fast:
         monkeypatch.setenv("NAMGPU_FAST_KERNELS", "1")
     else:
-        monkeypatch.delenv("NAMGPU_FAST_KERNELS", raising=False)
+        monkeypatch.setenv("NAMGPU_FAST_KERNELS", "0")          # the released kernels (unset is the fast default)
     rng = np.random.default_rng(20261128)
     eligible = 0
     for nc, nl, ng in SHAPES:
@@ -93,7 +93,7 @@ def _swrad(monkeypatch, nsun, fast):
     if fast:
         monkeypatch.setenv("NAMGPU_FAST_KERNELS", "1")
     else:
-        monkeypatch.delenv("NAMGPU_FAST_KERNELS", raising=False)
+        monkeypatch.setenv("NAMGPU_FAST_KERNELS", "0")          # the released kernels (unset is the fast default)
     monkeypatch.setattr(state, "fit_on", lambda: False)
     jm, im, lm = 3, 40, 60
     nl = lm + m.LTP
@@ -132,12 +132,14 @@ def _swrad(monkeypatch, nsun, fast):
     return {k: cp.asnumpy(st[k]) for k in ("HTSWC", "TOPFLX", "SFCFLX", "HTSWB", "HSW0", "FLXPRF", "FDNCMP")}, sizes
 
 
-# day columns -> (scratch sizes, default), (scratch sizes, switch on); nc = 64, ncur rounded up to 8
-CHAIN = {0: ([64], []), 7: ([64, 8], [8]), 49: ([64, 56], [56]), 64: ([64], [64]), 100: ([64, 40], [64, 40]),
-         120: ([64, 56], [64, 56])}
-# day columns -> transpose launches with the switch on: taug, taur and six optics per chunk of 32 columns or more
-# (an 8-column chunk keeps the copy)
-LAUNCHES = {0: 0, 7: 0, 49: 8, 64: 8, 100: 16, 120: 16}
+# day columns -> scratch sizes of the default (NAMGPU_FAST_KERNELS=0) chain; nc = 64, ncur rounded up to 8
+CHAIN = {0: [64], 7: [64, 8], 49: [64, 56], 64: [64], 100: [64, 40], 120: [64, 56]}
+# day columns -> chunks with day columns. With the fast kernels (0.3.2) the chunk scratch is allocated once at the
+# call's chunk capacity and held between calls (no chunk_scratch call), and each such chunk takes two launches of
+# the transpose unit: the fused layer-major copy and the four flux arrays back to chunk order (the optical depths and
+# the optics are written in plane order where they are made)
+CHUNKS = {0: 0, 7: 1, 49: 1, 64: 1, 100: 2, 120: 2}
+PM_KERNELS = {"rrtm_sw_layer_major_fused", "rrtm_sw_untranspose_flux4"}
 
 
 @pytest.mark.parametrize("nsun", sorted(CHAIN))
@@ -145,8 +147,8 @@ def test_swrad_chain_same_words_lazy_scratch(monkeypatch, launches, nsun):
     base, base_sizes = _swrad(monkeypatch, nsun, fast=False)
     assert launches == []
     fast, fast_sizes = _swrad(monkeypatch, nsun, fast=True)
-    assert (base_sizes, fast_sizes) == CHAIN[nsun]
-    assert len(launches) == LAUNCHES[nsun]
+    assert base_sizes == CHAIN[nsun] and fast_sizes == []
+    assert set(launches) <= PM_KERNELS and len(launches) == 2 * CHUNKS[nsun], launches
     for k, a in base.items():
         assert np.isfinite(a).all(), k
         assert np.array_equal(a.view(np.uint32), fast[k].view(np.uint32)), k

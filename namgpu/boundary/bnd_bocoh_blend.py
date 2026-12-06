@@ -72,9 +72,44 @@ def run(ctx):
     pdsg1 = _device_vector(ctx, "pdsg1", g.pdsg1)
     pt = np.float32(g.pt)
 
+    s_bdy, n_bdy = slab.edges(ctx)      # row slab: S strips on the first rank, N on the last
+    # the fused four-side blend (fast kernels, on by default; the released words): one card or a slab holding both
+    # edges, never while namgpu.ad records
+    if kernels.fast_kernels() and kernels.LAUNCH_HOOK is None and s_bdy and n_bdy:
+        sn2, sn3 = (lnsh, im), (lm, lnsh, im)
+        we2, we3 = (jm, lnsh), (lm, jm, lnsh)
+        s_pd = _bc_value(ctx, "S", "PD", sn2)
+        n_pd = _bc_value(ctx, "N", "PD", sn2)
+        w_pd = _bc_value(ctx, "W", "PD", we2)
+        e_pd = _bc_value(ctx, "E", "PD", we2)
+        s_t, s_q, s_cw = _bc_value(ctx, "S", "T", sn3), _bc_value(ctx, "S", "Q", sn3), _bc_value(ctx, "S", "CW", sn3)
+        n_t, n_q, n_cw = _bc_value(ctx, "N", "T", sn3), _bc_value(ctx, "N", "Q", sn3), _bc_value(ctx, "N", "CW", sn3)
+        w_t, w_q, w_cw = _bc_value(ctx, "W", "T", we3), _bc_value(ctx, "W", "Q", we3), _bc_value(ctx, "W", "CW", we3)
+        e_t, e_q, e_cw = _bc_value(ctx, "E", "T", we3), _bc_value(ctx, "E", "Q", we3), _bc_value(ctx, "E", "CW", we3)
+        sn_mask = np.int32(3)
+        nb_max = max(im, jm)
+        kargs = slab.kargs(ctx)
+        with ctx.stream:
+            kernels.get(UNIT, "bnd_bocoh_blend_3d_all")(
+                ((nb_max + 127) // 128, 4 * lnsh, lm), (128, 1, 1),
+                (np.int32(im), np.int32(jm), np.int32(lm), np.int32(lnsh), sn_mask,
+                 s_t, s_q, s_cw, n_t, n_q, n_cw, w_t, w_q, w_cw, e_t, e_q, e_cw,
+                 t, q, cw, *kargs))
+            kernels.get(UNIT, "bnd_bocoh_blend_pd_pint_all")(
+                ((nb_max + 127) // 128, 4 * lnsh, 1), (128, 1, 1),
+                (np.int32(im), np.int32(jm), np.int32(lm), np.int32(lnsh), sn_mask,
+                 pt, dsg2, pdsg1, s_pd, n_pd, w_pd, e_pd, pd, pint, *kargs))
+            kernels.get(UNIT, "bnd_bocoh_blend_corners_fast")(
+                (1, 1, lm), (4, 1, 1),
+                (np.int32(im), np.int32(jm), np.int32(lm), pd, t, q, cw, sn_mask))
+            ntot = 4 * im + 4 * max(0, jm - 4)
+            kernels.get(UNIT, "bnd_bocoh_blend_pint_edges_fast")(
+                ((ntot + 127) // 128, 1, 1), (128, 1, 1),
+                (np.int32(im), np.int32(jm), np.int32(lm), pt, dsg2, pdsg1, pd, pint, *kargs))
+        return
+
     strip = kernels.get(UNIT, "bnd_bocoh_blend_strip")
     block = (128, 1, 1)
-    s_bdy, n_bdy = slab.edges(ctx)      # row slab: S strips on the first rank, N on the last
     with ctx.stream:
         for side_id, side in enumerate(SIDES):
             if (side == "S" and not s_bdy) or (side == "N" and not n_bdy):

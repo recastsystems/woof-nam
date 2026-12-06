@@ -180,6 +180,11 @@ def main(argv=None) -> int:
         hexdep.require(prog=f"woof-nam {cmd}")
     if cmd == "nest":
         rest = ["nest", *rest]                # namgpu.nest.cli parses the subcommand itself (tools/woof-nam nest)
+    if cmd == "run":
+        # `woof-nam run` itself decides the nest hand-off set (run_forecast.handoff_choice: on, on one card); a run
+        # another door starts (python -m namgpu.run_forecast) keeps its configfile's choice
+        import os
+        os.environ.setdefault("NAMGPU_HISTORY_HANDOFF", "door")
     sys.argv[0] = f"woof-nam {cmd}"          # the command's name in its usage lines
     with _CommandProg(f"woof-nam {cmd}"):
         try:

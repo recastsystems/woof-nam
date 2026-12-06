@@ -22,11 +22,20 @@ OPTIONS = ("-std=c++17", "--fmad=true", f"-I{HERE}")
 
 
 @lru_cache(maxsize=None)
-def module(unit: str):
+def _module_cached(unit: str, opts: tuple):
     check_compiler()
     import cupy as cp
     src = (HERE / f"{unit}.cu").read_text()
-    return cp.RawModule(code=src, options=options(), name_expressions=None)
+    return cp.RawModule(code=src, options=opts, name_expressions=None)
+
+
+def module(unit: str):
+    """The unit's compiled module under the options in force now (cached per option set: a step recorded by
+    namgpu.ad compiles without the fast defines while a forecast in the same process keeps them)."""
+    return _module_cached(unit, options())
+
+
+module.cache_clear = _module_cached.cache_clear       # the callers that drop every compiled module (tools, tests)
 
 
 #: The opt-in switch of the guarded kernels (experimental, off by default): the BMJ table lookups range-checked in
@@ -50,31 +59,57 @@ def kernel_guards() -> bool:
     return os.environ.get(KERNEL_GUARDS_ENV, "").strip() == "1"
 
 
+#: Always defined: the released kernels' expressions whose fused multiply-add NVRTC versions choose differently, written
+#: out as the released words have them (``#ifdef NAMGPU_PINNED_FMA`` blocks; default_text() keeps the 0.3.1 text, which
+#: the adjoint's generated kernels pin). THE BREAKAGE: for compute capability 12.x, NVRTC 13.5.37 fused another product
+#: in the released BMJ column's six efficiency slopes (the proof mode's) than 13.4.92, so NAMGPU_FAST_KERNELS=0 no
+#: longer wrote the default's (and published 0.3.1's) words on the 12 km parent from its first hour. On 8.9 both write
+#: the released words with the released text, and the 12.x pins would move them, so the pins are for 12.x only.
+PINNED_FMA_DEFINE = "NAMGPU_PINNED_FMA"
+
+
 def options() -> tuple:
-    """The NVRTC options of a forward kernel: OPTIONS, plus the guards' define under NAMGPU_KERNEL_GUARDS=1."""
-    return OPTIONS + ((f"-D{KERNEL_GUARDS_DEFINE}",) if kernel_guards() else ())
+    """The NVRTC options of a forward kernel: OPTIONS and the pinned contractions, plus the guards' define under
+    NAMGPU_KERNEL_GUARDS=1, plus NAMGPU_FAST_KERNELS (default) and NAMGPU_FAST_MATH (opt-in) outside a recorded
+    step."""
+    extra = (f"-D{PINNED_FMA_DEFINE}",)
+    if kernel_guards():
+        extra += (f"-D{KERNEL_GUARDS_DEFINE}",)
+    if fast_kernels() and LAUNCH_HOOK is None:
+        extra += (f"-D{FAST_KERNELS_DEFINE}",)
+        if fast_math():
+            extra += (f"-D{FAST_MATH_DEFINE}",)
+    return OPTIONS + extra
 
 
 def default_text(text: str) -> str:
-    """A kernel file as the compiler reads it with the guards off: each ``#ifdef NAMGPU_KERNEL_GUARDS`` block
-    replaced by its ``#else`` part. Equal to the released file for every kernel the guards touch (the pins of the
-    generated adjoint kernels are checked against this text)."""
-    out, mode = [], None
+    """A kernel file as the compiler reads it with the guards and the fast defines off (a step recorded by namgpu.ad,
+    and NAMGPU_FAST_KERNELS=0): each ``#ifdef D`` block, D one of MARKED_DEFINES, replaced by its ``#else  // D``
+    part (nothing when it has none), closed by ``#endif  // D``; blocks may nest. Equal to the released file for every
+    kernel these blocks touch (the pins of the generated adjoint kernels are checked against this text, and
+    tests/test_fast_kernels_released_text.py checks it against 0.3.1)."""
+    out, stack = [], []                       # stack of [define, "new" | "old"]
     for ln in text.splitlines(keepends=True):
         s = ln.strip()
-        if s == f"#ifdef {KERNEL_GUARDS_DEFINE}" and mode is None:
-            mode = "new"
+        hit = None
+        for d in MARKED_DEFINES:
+            if s == f"#ifdef {d}":
+                stack.append([d, "new"])
+                hit = True
+            elif s == f"#else  // {d}" and stack and stack[-1] == [d, "new"]:
+                stack[-1][1] = "old"
+                hit = True
+            elif s == f"#endif  // {d}" and stack and stack[-1][0] == d:
+                stack.pop()
+                hit = True
+            if hit:
+                break
+        if hit:
             continue
-        if s == f"#else  // {KERNEL_GUARDS_DEFINE}" and mode == "new":
-            mode = "old"
-            continue
-        if s == f"#endif  // {KERNEL_GUARDS_DEFINE}" and mode == "old":
-            mode = None
-            continue
-        if mode != "new":
+        if all(m == "old" for _, m in stack):
             out.append(ln)
-    if mode is not None:
-        raise ValueError("an #ifdef NAMGPU_KERNEL_GUARDS block is not closed")
+    if stack:
+        raise ValueError(f"an #ifdef {stack[-1][0]} block is not closed")
     return "".join(out)
 
 
@@ -84,21 +119,67 @@ def default_text(text: str) -> str:
 LAUNCH_HOOK = None
 
 
-#: The one opt-in switch of the experimental fast-kernel paths (boundary launch, dyn-vsound's 60-level kernel,
-#: the short-wave transpose and per-band spcvrtc, the long-wave direct planes). Every path reads it through
-#: fast_kernels() below.
+#: The switch of the fast-kernel paths that write the same words as the released kernels (boundary launch,
+#: dyn-vsound's 60-level kernel, the short-wave transpose and per-band spcvrtc, the long-wave direct planes, and
+#: from 0.3.2 the fused dynamics, the fused lateral boundary blend, the radiation layouts, Ferrier without
+#: diagnostics and the step graphs). On by default from 0.3.2; NAMGPU_FAST_KERNELS=0 runs the released kernels, the
+#: proof mode the identity of the fast paths is measured against. Every path reads it through fast_kernels() below.
 FAST_KERNELS_ENV = "NAMGPU_FAST_KERNELS"
+FAST_KERNELS_DEFINE = "NAMGPU_FAST_KERNELS"
 
 
 def fast_kernels() -> bool:
-    """NAMGPU_FAST_KERNELS=1: experimental faster kernels and layouts, off by default.
+    """The fast kernels and layouts, on unless NAMGPU_FAST_KERNELS is exactly "0" (surrounding spaces ignored).
 
-    Each user keeps its old code as the default branch and gives the same words with the switch on (the fold
-    records' identity nests). Callers also keep the old branch while namgpu.ad records (LAUNCH_HOOK set), so
-    the adjoint never meets a kernel it has no rule for. Only exactly "1" (surrounding spaces ignored) turns
-    it on."""
+    Each user keeps the released code as the other branch and gives the same words either way (tests and the
+    identity runs in README "Speed and memory"). Callers also keep the released branch while namgpu.ad records (LAUNCH_HOOK
+    set), so the adjoint never meets a kernel it has no rule for."""
     import os
-    return os.environ.get(FAST_KERNELS_ENV, "").strip() == "1"
+    return os.environ.get(FAST_KERNELS_ENV, "").strip() != "0"
+
+
+#: The opt-in switch of the binary32 physics (experimental, off by default): Ferrier-Aligo condensation and
+#: deposition, the gravity-wave drag columns, MYJ, BMJ, the T/Q adjustment, the RRTM short-wave two-stream with an
+#: analytic exponential, the long-wave transfer with analytic exponentials and per-column overlap flags, the aerosol
+#: optics in two stages, the radiation driver's powers, the fused Coriolis and horizontal momentum advection, and
+#: the optional schemes' (Grell-Freitas, YSU, the revised surface layer, UGWP orography) binary64 arithmetic made
+#: binary32. Every one of them moves the forecast (README "Speed and memory" gives by how much), so it stays off by
+#: default, NAMGPU_FAST_KERNELS=0 (the proof mode) refuses it by name, and namgpu.ad refuses to record with it on.
+#: Only exactly "1" (surrounding spaces ignored) turns it on.
+FAST_MATH_ENV = "NAMGPU_FAST_MATH"
+FAST_MATH_DEFINE = "NAMGPU_FAST_MATH"
+
+#: The defines whose blocks are written ``#ifdef D`` / ``#else  // D`` / ``#endif  // D`` in the kernel files, so that
+#: default_text() reads the released text with all of them off. FER_NODSS is defined by phys_fer_fer_hires_fast.cu
+#: alone (the Ferrier column without its diagnostics, for the fast kernels' d_ss == 1 call).
+MARKED_DEFINES = (KERNEL_GUARDS_DEFINE, FAST_KERNELS_DEFINE, FAST_MATH_DEFINE, "FER_NODSS", PINNED_FMA_DEFINE)
+
+
+def _fast_math_set() -> bool:
+    import os
+    return os.environ.get(FAST_MATH_ENV, "").strip() == "1"
+
+
+def fast_math() -> bool:
+    """NAMGPU_FAST_MATH=1 (with the fast kernels on): the experimental binary32 physics, off by default. Callers
+    test ``fast_math() and LAUNCH_HOOK is None``; fast_math_refusal() names the one combination that is refused."""
+    return _fast_math_set() and fast_kernels()
+
+
+def fast_math_refusal() -> str | None:
+    """The one-line reason a run is refused for its fast switches, or None. NAMGPU_FAST_MATH=1 with
+    NAMGPU_FAST_KERNELS=0: the proof mode runs the released kernels, and the binary32 physics is not them."""
+    if _fast_math_set() and not fast_kernels():
+        return (f"{FAST_MATH_ENV}=1 with {FAST_KERNELS_ENV}=0: {FAST_KERNELS_ENV}=0 is the proof mode (the released "
+                f"kernels) and {FAST_MATH_ENV}=1 changes the forecast; unset one of them")
+    return None
+
+
+def check_fast_switches() -> None:
+    """Refuse (SystemExit, one line) on the combination fast_math_refusal() names."""
+    why = fast_math_refusal()
+    if why:
+        raise SystemExit(f"woof-nam: refused: {why}")
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -148,6 +229,25 @@ def card_pair(index: str | None = None) -> tuple[str, tuple]:
     return (cc if cc.isdigit() else ""), tuple(nvrtc.getVersion())
 
 
+#: The NVRTC versions the identity runs of this release were measured under (README "Speed and memory": the default
+#: and the proof mode NAMGPU_FAST_KERNELS=0 against published 0.3.1). Under another NVRTC (the [torch] extra installs
+#: the CUDA 13.2 wheels) nothing was measured: `woof-nam doctor` and a proof-mode run say so. THE BREAKAGE: 0.3.2's
+#: proof mode ran the released BMJ column, whose words NVRTC 13.5's ptxas changed (another FMA contraction choice in
+#: two-product differences), while the README claimed the same words with no NVRTC named.
+IDENTITY_NVRTC = {(13, 4): "13.4.92", (13, 5): "13.5.37"}
+
+
+def identity_note(nvrtc_version) -> str | None:
+    """One line when this NVRTC is not one the identity runs were measured under, else None."""
+    nv = tuple(int(x) for x in tuple(nvrtc_version or ())[:2])
+    if len(nv) < 2 or nv in IDENTITY_NVRTC:
+        return None
+    seen = " and ".join(IDENTITY_NVRTC.values())
+    return (f"NVRTC {nv[0]}.{nv[1]}: the default's and the proof mode's (NAMGPU_FAST_KERNELS=0) words were measured "
+            f"equal to published 0.3.1 under NVRTC {seen} only; under this NVRTC they were not checked and may "
+            f"differ (the [torch] extra installs the CUDA 13.2 wheels)")
+
+
 _COMPILER_CHECKED = False
 
 
@@ -156,11 +256,16 @@ def check_compiler(index: str | None = None) -> None:
     global _COMPILER_CHECKED
     if _COMPILER_CHECKED:
         return
+    check_fast_switches()
     cc, nv = card_pair(index)
     if cc:
         why = compiler_refusal(cc, nv)
         if why:
             raise SystemExit(f"woof-nam: refused: {why}")
+    note = identity_note(nv)
+    if note and not fast_kernels() and "NAMGPU_RANK" not in __import__("os").environ:
+        # the proof mode is asked for to check words: never a silent difference under an unmeasured NVRTC
+        print(f"woof-nam: proof mode: {note}", flush=True)
     _COMPILER_CHECKED = True
 
 

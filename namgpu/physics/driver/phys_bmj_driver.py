@@ -168,6 +168,23 @@ def _nint(x: np.float32) -> int:
     return int(math.floor(float(x) + 0.5))
 
 
+def n_out_steps(cfg) -> int:
+    """N_TIMSTPS_OUTPUT (Fortran 504-506): steps per history interval, in single precision as the Fortran has it."""
+    cf_hi = np.float32(cfg.raw.get("minutes_history", 60)) / np.float32(60.0)
+    n_out = _nint(np.float32(3600.0) * cf_hi / np.float32(cfg.dt))
+    if n_out <= 0:
+        raise RuntimeError(f"phys-bmj-driver: N_TIMSTPS_OUTPUT={n_out} (minutes_history, dt)")
+    return n_out
+
+
+def out_reset(ntsd: int, n_out: int, ncnvc: int) -> int:
+    """The output-window flag of the post kernel (Fortran 507-512): 1 on the first NCNVC steps after a history step.
+    Decided on the host from the step number, so the driver never replays a captured physics group on such a step
+    (driver.Driver._bmj_special_step)."""
+    mnto = int(ntsd) % int(n_out)
+    return 1 if (mnto > 0 and mnto <= int(ncnvc)) else 0
+
+
 def _setup(ctx):
     """Whole-domain work before the row bands (namgpu/physics/band.py): DUDT/DVDT and their DUDT_PHY/DVDT_PHY
     aliases live in the whole State (drv-h-to-v-tend reads them after this call), and BMJ_DXH [JM] is uploaded
@@ -259,20 +276,15 @@ def _run(ctx):
     _detrain_end(ctx, cw0)
 
     # 5. Output-window flags (Fortran 504-512), all scalar and in single precision.
-    cf_hi = np.float32(cfg.raw.get("minutes_history", 60)) / np.float32(60.0)
     dt = np.float32(cfg.dt)
-    n_out = _nint(np.float32(3600.0) * cf_hi / dt)
-    if n_out <= 0:
-        raise RuntimeError(f"phys-bmj-driver: N_TIMSTPS_OUTPUT={n_out} (minutes_history, dt)")
-    mnto = ntsd % n_out
-    out_reset = 1 if (mnto > 0 and mnto <= ncnvc) else 0
+    reset = out_reset(ntsd, n_out_steps(cfg), ncnvc)
 
     # Convective running total since start (port addition; Fortran keeps only the NPREC bucket CUPREC).
     st.add("CUPREC_TOT", (jm, im))
 
     # post (Fortran 487-589).
     _launch(ctx, "phys_bmj_driver_post", (
-        i32(im), i32(jm), i32(lm), i32(ncnvc), dt, i32(out_reset),
+        i32(im), i32(jm), i32(lm), i32(ncnvc), dt, i32(reset),
         st["EXNER"], st["RTHCUTEN"], st["RQCUTEN"],
         st["T"], st["Q"], st["TCUCN"],
         st["RAINCV"], st["CUTOP"], st["CUBOT"],

@@ -444,12 +444,21 @@ def _refl_conv(ctx, s2, s3, scope):
 # Soil fields are on soil_layers_stag, layer 1 at the top (NMMB order, Noah 0-10/10-40/40-100/100-200 cm): the
 # writer flips only bottom_top / bottom_top_stag fields (history.LEVEL_DIMS).
 HANDOFF_KEY = "history_handoff"
+#: The run door's choice, for every process of the run: "1" writes the hand-off set, "0" does not, unset leaves it to
+#: the configfile key. `woof-nam run` sets it (on by default on one card, --no-handoff off): before, only the
+#: suite12 configfile wrote the set, so a nest inside the README's own 12 km run was refused
+#: (woof-nam nest --source parent --parent-run <a woof-nam run folder>).
+HANDOFF_ENV = "NAMGPU_HISTORY_HANDOFF"
 DIMS_SOIL = ("soil_layers_stag", "south_north", "west_east")
 HANDOFF_FIELDS = ("TSK", "SST", "SEAICE", "TSLB", "SMOIS", "SH2O", "SNOW", "SNOWH", "CANWAT", "TMN",
                   "LANDMASK", "SNOWC")
 
 
 def handoff_on(cfg) -> bool:
+    import os
+    env = os.environ.get(HANDOFF_ENV, "").strip()
+    if env in ("0", "1"):
+        return env == "1"
     raw = getattr(cfg, "raw", None)
     v = raw.get(HANDOFF_KEY, False) if raw is not None else False
     if isinstance(v, str):

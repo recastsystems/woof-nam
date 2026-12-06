@@ -112,6 +112,9 @@ __device__ void fer_egcp01column_hr(float* ARAIN_io, float* ASNOW_io, float DTPH
 
     for (L = 1; L <= LSFC; ++L) {          // big_loop
         const int l0 = L - 1;
+#ifdef FER_NODSS
+        col->DBZ_col[l0] = FC_DBZMIN;
+#else  // FER_NODSS
         col->pcond1d[l0] = 0.f;  col->pidep1d[l0] = 0.f;  col->piacw1d[l0] = 0.f;
         col->piacwi1d[l0] = 0.f; col->piacwr1d[l0] = 0.f; col->piacr1d[l0] = 0.f;
         col->picnd1d[l0] = 0.f;  col->pievp1d[l0] = 0.f;  col->pimlt1d[l0] = 0.f;
@@ -121,6 +124,7 @@ __device__ void fer_egcp01column_hr(float* ARAIN_io, float* ASNOW_io, float DTPH
         col->NSmICE1d[l0] = 0.f; col->DBZ_col[l0] = FC_DBZMIN; col->NR_col[l0] = 0.f;
         col->NS_col[l0] = 0.f;   col->INDEXR1d[l0] = 0.f; col->INDEXS1d[l0] = 0.f;
         col->RFlag1d[l0] = 0.f;
+#endif  // FER_NODSS
 
         if (ARAIN > CLIMIT) { CLEAR = false; VRAIN1 = 0.f; }
         else { CLEAR = true; ARAIN = 0.f; }
@@ -676,14 +680,22 @@ __device__ void fer_egcp01column_hr(float* ARAIN_io, float* ASNOW_io, float DTPH
         col->QR_col[l0] = fmaxf(EPSQ, QRnew);
         col->QW_col[l0] = fmaxf(EPSQ, QWnew);
         col->RimeF_col[l0] = RIMEF;
+#ifdef FER_NODSS
+#else  // FER_NODSS
         col->NR_col[l0] = Nrain;
         col->NS_col[l0] = Nsnow;
+#endif  // FER_NODSS
         Ztot = Zrain + Zsnow;
         if (Ztot > FC_ZMIN) col->DBZ_col[l0] = 10.f * log10f(Ztot);
         ASNOW = ASNOWnew;
         VSNOW1 = VSNOW;
         ARAIN = ARAINnew;
         VRAIN1 = VRAIN2;
+#ifdef FER_NODSS
+        (void)Nrain; (void)Nsnow; (void)PCOND; (void)PIDEP; (void)PIACW;
+        (void)PIACWI; (void)PIACWR; (void)PIACR; (void)PICND; (void)PIEVP;
+        (void)PIMLT; (void)PRAUT; (void)PRACW; (void)PREVP; (void)IDR;
+#else  // FER_NODSS
         if (PCOND > 0.f) col->pcond1d[l0] = PCOND;
         else if (PCOND < 0.f) col->pevap1d[l0] = PCOND;
         if (PIDEP > 0.f) col->pidep1d[l0] = PIDEP;
@@ -715,6 +727,7 @@ __device__ void fer_egcp01column_hr(float* ARAIN_io, float* ASNOW_io, float DTPH
             if (DRZL) IDR = IDR + 2;
             col->RFlag1d[l0] = (float)IDR;
         }
+#endif  // FER_NODSS
     }
     *ARAIN_io = ARAIN;
     *ASNOW_io = ASNOW;

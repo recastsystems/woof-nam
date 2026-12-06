@@ -144,7 +144,11 @@ extern "C" __global__ void phys_ugwp_oro(
         ubar=ubar+rcsks*u[k]; vbar=vbar+rcsks*v[k]; rhobar=rhobar+rdelks*rho[k];
     }
     // Same shared atan2 policy as terrain_drag.cu: double atan2 -> RN float.
+#ifdef NAMGPU_FAST_MATH
+    const float wdir = atan2f(ubar, vbar) + pi_c;
+#else  // NAMGPU_FAST_MATH
     const float wdir=__double2float_rn(atan2((double)ubar,(double)vbar))+pi_c;
+#endif  // NAMGPU_FAST_MATH
     const int idir=((int)roundf(fdir*wdir))%8;
     const int nwdir[8]={6,7,5,8,2,3,1,4};
     const int nwd=nwdir[idir], m=(nwd-1)%4;

@@ -41,7 +41,7 @@ def run(ctx):
     dfi_3d = st.add("DFI_3D", (lm, jm, im))
     pdsg1 = _device_vector(ctx, "pdsg1", g.pdsg1)
 
-    kern = kernels.get(UNIT, KERNEL)
+    kern = kernels.get(UNIT, "dyn_pgforce_geopot_fast" if (kernels.fast_kernels() and kernels.LAUNCH_HOOK is None) else KERNEL)
     grid = kernels.grid_cols(im, jm)
     with ctx.stream:
         kern(grid, kernels.BLOCK_COL, (

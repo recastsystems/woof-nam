@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.3.2
+
+- Changed: the fast kernels are the default and write the same forecast words as the released kernels; `NAMGPU_FAST_KERNELS=0` runs the released kernels (the proof mode). README "Speed and memory" lists them and gives the identity runs.
+- Changed: the vertical advection (ADV1, ADV2) and the pressure-gradient geopotential keep their sweeps in registers, the pressure-gradient and wind updates run as one kernel, and the horizontal diffusion runs in one pass.
+- Changed: the lateral boundary blend runs over all four sides and every level in two launches.
+- Changed: radiation: long-wave band 7 g-point first, the long-wave preparation without zeroing arrays it writes in full, and on the full memory path the short-wave optics written in plane order with the chunk scratch kept and batches of up to 320 rows on grids up to 384 x 400.
+- Changed: Ferrier-Aligo runs a column kernel without its diagnostic rate arrays when the run asks for none (`d_ss = 1`).
+- Changed: BMJ runs in 64-thread columns with its work arrays shared.
+- Changed: the T/Q adjustment returns at once from a column it leaves unchanged (nothing supersaturated, no lapse-rate mixing) and runs the released column code for the others.
+- Changed: on the full memory path and one card, the dynamics and physics step groups run as CUDA graphs; `NAMGPU_CUDA_GRAPHS=0` runs every step eagerly.
+- Changed: history frames are compressed on the host's cores in parallel (the same decoded words, other compressed bytes); `NAMGPU_HISTORY_PAR_ZLIB=0` writes through netCDF4 alone, byte for byte the files of 0.3.1.
+- Changed: faster with the same words: on a 16 GB card of compute capability 12.0, the 3 km nest (328 x 330 x 60, GFS 2025-03-14 18Z) forecasts to +6 h in 84 s against 100 s with 0.3.1 (fit memory path), and a 201 x 234 x 60 nest in 36 s against 47 s (full memory path).
+- New: `NAMGPU_FAST_MATH=1` (experimental, off by default): binary32 physics and fast intrinsics, which move the forecast (README "Speed and memory" gives by how much); refused with `NAMGPU_FAST_KERNELS=0` and by `namgpu.ad`.
+- Fixed: a run resumed with other radiation rows than its restart set was written with (as on a card with more free memory) stopped with "rows > JC_DEFAULT 64"; a resumed run now plans its radiation batches again.
+- Fixed: `woof-nam nest --resume` without `--restart-every` ignored `--restart-dir`, wrote its sets into the first run's restart folder, and with `--restart-keep 1` deleted the set it resumed from.
+- Fixed: under NVRTC 13.5.37 (what a plain `pip install` brings now) the proof mode `NAMGPU_FAST_KERNELS=0` no
+  longer wrote the default's words on a card of compute capability 12.0 in a run with BMJ convection (the 12 km parent
+  from its first hour). The released BMJ column computes six efficiency slopes as `(x - x*f) / (1 - EFIMN)` with both
+  products left to the compiler, and for 12.x NVRTC 13.5's assembler fused them otherwise than 13.4.92's. For 12.x they
+  are now written as `fma(-x, f, x)`, the choice of 13.4.92 there (`NAMGPU_PINNED_FMA`, always on; the adjoint keeps
+  the 0.3.1 text). On compute capability 8.9 both NVRTC versions wrote the released words from the released text,
+  which stays.
+  The default never ran that column and wrote the same words under both. `woof-nam doctor` names the NVRTC versions
+  the identity runs were measured under and says when the one in use is another (the `[torch]` extra brings 13.2).
+- Fixed: a nest inside a `woof-nam run` 12 km run (`woof-nam nest --source parent --parent-run runs/2025-03-14_12z`)
+  was refused with a false reason ("written before ... DATA_LICENCES") and, given `--parent-credit`, stopped with a
+  traceback asking for a configfile key the run door could not set. `woof-nam run` now writes the nest hand-off set
+  (the land and water surface state, the grid and what the run started from) by default on one card
+  (`--no-handoff` leaves it out; `--cards N` writes none and says so). The nest door checks a parent before it makes
+  any folder, each refusal one true line, and takes the edges at the hours the parent wrote (every hour from a
+  `woof-nam run`, before every 3 h). A parent nest's sheets rendered its parent panels with the frame's negative west
+  edge read as an option, and the door ended with rc 5 west of Greenwich; the frame now goes as one argument.
+- Fixed: `woof-nam run --resume` on a restart set `woof-nam nest` wrote took it for the 954 x 835 parent, rewrote the
+  nest's `OUTPUTS.json` and refused for memory; it now refuses at once and gives the `woof-nam nest ... --resume`
+  command. A set resumed with no `--domain` runs on the grid it was written on.
+- Fixed: `woof-nam fetch --at TIME` whose model starts before TIME (the native 12Z analysis for 14Z) wrote into the
+  cycle's own case folder and rewrote that case's plan and receipt, so the Quick start's run then ran 2 h longer from
+  14Z. Such a window now gets its own folder, `cases/<start>-at-<time asked>`.
+- Fixed: a refused `woof-nam run` left a run folder and an `OUTPUTS.json`; a refused `woof-nam nest --source parent`
+  left an empty run folder.
+- Fixed: `woof-nam adjoint-test` passed with "G3 fails: [...]" as its verdict line; the last line now names gate 3's
+  non-gross misses as the documented limit (the forecast crossing its own switches), and the built-in test state no
+  longer prints that the Fortran would stop for want of boundary files. `woof-nam sources` printed "edges every None h"
+  for the parent row; a live-parent nest run logged no memory path.
+- Fixed (docs): the download of `woof-nam fetch-geog` (2.4 GiB, not 2.0), the Quick start's inputs (3.4 GB, not 3.7),
+  the 12 km run's memory on a 32 GB card, and the GFS archive's first date in the start-source table.
+- Fixed (tests): the two-way nest kernel card tests stopped before any kernel ran (a stale test configuration); the soil-set door test failed when the temporary folder sat under a linked path.
+- New (development): `tools/card_tests.txt` names every test with a part that runs only on a card, `tools/card_tests.sh GROUP` runs a group, and a CPU test fails on a card test in no group.
+
 ## 0.3.1
 
 New (experimental, opt-in): gpuwm's PyTorch front runs WOOF-NAM

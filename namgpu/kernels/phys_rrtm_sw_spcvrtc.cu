@@ -94,7 +94,12 @@ __device__ __forceinline__ float swc_expm(float zb, const float* __restrict__ tb
     if (zb <= SWC_OD_LO) {
         return 1.0f - zb + 0.5f * zb * zb;
     }
+#ifdef NAMGPU_FAST_MATH
+    (void)tbl; (void)clamped;
+    return (zb >= 46.0f) ? 1.0e-20f : fmaxf(1.0e-20f, __expf(-zb));
+#else  // NAMGPU_FAST_MATH
     return clamped ? swc_lut_clamped(zb, tbl) : swc_lut_raw(zb, tbl);
+#endif  // NAMGPU_FAST_MATH
 }
 
 // Two-stream coefficients zgam1..zgam3 for the three transfer schemes (spcvrtc).
@@ -118,6 +123,82 @@ __device__ __forceinline__ void swc_gam(int iswmode, float zssa1, float zasy1, f
 
 // Layer reflectance and transmittance at one level (spcvrtc clear-sky block and the identical
 // total-sky block). Writes rb, rd, tb, td (refb, refd, trab, trad).
+#ifdef NAMGPU_FAST_MATH
+__device__ __forceinline__ float swc_layer_rt_fast(float ztau1, float zssaw, float zssa1,
+                                                   float zgam1, float zgam2, float zgam3, float zgam4,
+                                                   float cz, float snt, const float* __restrict__ tbl,
+                                                   float& rb, float& rd, float& tb, float& td)
+{
+    const float zb2_raw = ztau1 * snt;
+    const float zb2 = fminf(zb2_raw, 500.0f);
+    const float zexm2 = swc_expm(zb2, tbl, false);
+    if (zssaw >= SWC_ZCRIT) {
+        const float za1 = zgam1 * cz - zgam3;
+        const float za2 = zgam1 * ztau1;
+        const float inv1 = __fdividef(1.0f, 1.0f + za2);
+        rb = fmaxf(0.0f, fminf(1.0f, (za2 - za1 * (1.0f - zexm2)) * inv1));
+        tb = fmaxf(0.0f, fminf(1.0f, 1.0f - rb));
+        rd = fmaxf(0.0f, fminf(1.0f, za2 * inv1));
+        td = fmaxf(0.0f, fminf(1.0f, 1.0f - rd));
+    } else {
+        const float za1 = zgam1 * zgam4 + zgam2 * zgam3;
+        const float za2 = zgam1 * zgam3 + zgam2 * zgam4;
+        const float zrk = sqrtf((zgam1 - zgam2) * (zgam1 + zgam2));
+        const float zrk2 = 2.0f * zrk;
+        const float zrp = zrk * cz;
+        const float zrp1 = 1.0f + zrp;
+        const float zrm1 = 1.0f - zrp;
+        float zrpp = 1.0f - zrp * zrp;
+        if (fabsf(zrpp) < SWC_EPS1) {
+            zrpp = (zrpp < 0.0f) ? -SWC_EPS1 : SWC_EPS1;
+        }
+        const float zrkg1 = zrk + zgam1;
+        const float zrkg3 = zrk * zgam3;
+        const float zrkg4 = zrk * zgam4;
+
+        const float zr1 = zrm1 * (za2 + zrkg3);
+        const float zr2 = zrp1 * (za2 - zrkg3);
+        const float zr3 = zrk2 * (zgam3 - za2 * cz);
+        const float zr4 = zrpp * zrkg1;
+        const float zr5 = zrpp * (zrk - zgam1);
+
+        const float zt1 = zrp1 * (za1 + zrkg4);
+        const float zt2 = zrm1 * (za1 - zrkg4);
+        const float zt3 = zrk2 * (zgam4 + za1 * cz);
+
+        const float zb1 = fminf(zrk * ztau1, 500.0f);
+        const float zexm1 = swc_expm(zb1, tbl, false);
+        const float zexp1 = __fdividef(1.0f, zexm1);
+        const float zexp2 = __fdividef(1.0f, zexm2);
+        const float ze1r45 = zr4 * zexp1 + zr5 * zexm1;
+
+        if (ze1r45 >= -SWC_EPS1 && ze1r45 <= SWC_EPS1) {
+            rb = SWC_EPS1;
+            tb = zexm2;
+        } else {
+            const float zden1 = __fdividef(zssa1, ze1r45);
+            rb = fmaxf(0.0f, fminf(1.0f, (zr1 * zexp1 - zr2 * zexm1 - zr3 * zexm2) * zden1));
+            tb = fmaxf(0.0f, fminf(1.0f, zexm2 * (1.0f - (zt1 * zexp1 - zt2 * zexm1 - zt3 * zexp2) * zden1)));
+        }
+#ifdef NAMGPU_KERNEL_GUARDS
+        const float zden1d_den = ze1r45 * zrkg1;
+        if (fabsf(zden1d_den) <= SWC_EPS1 * SWC_EPS1) {
+            rd = SWC_EPS1;
+            td = zexm1;
+        } else {
+            const float zden1d = __fdividef(zr4, zden1d_den);
+            rd = fmaxf(0.0f, fminf(1.0f, zgam2 * (zexp1 - zexm1) * zden1d));
+            td = fmaxf(0.0f, fminf(1.0f, zrk2 * zden1d));
+        }
+#else  // NAMGPU_KERNEL_GUARDS
+        const float zden1d = __fdividef(zr4, ze1r45 * zrkg1);
+        rd = fmaxf(0.0f, fminf(1.0f, zgam2 * (zexp1 - zexm1) * zden1d));
+        td = fmaxf(0.0f, fminf(1.0f, zrk2 * zden1d));
+#endif  // NAMGPU_KERNEL_GUARDS
+    }
+    return (zb2_raw <= 500.0f) ? zexm2 : 1.0e-20f;
+}
+#endif  // NAMGPU_FAST_MATH
 __device__ __forceinline__ void swc_layer_rt(float ztau1, float zssaw, float zssa1,
                                              float zgam1, float zgam2, float zgam3, float zgam4,
                                              float cz, float snt, const float* __restrict__ tbl,

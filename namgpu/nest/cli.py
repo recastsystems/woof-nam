@@ -94,8 +94,8 @@ def build_parser() -> argparse.ArgumentParser:
     n.add_argument("--res-km", type=float, default=3.0, help=f"one of {sorted(domain.RES_TABLE)} (RES_TABLE)")
     n.add_argument("--source", default="auto", help="auto | " + " | ".join(FETCH))
     n.add_argument("--parent-run", type=Path, default=None, help="--source parent: the 12 km run folder")
-    n.add_argument("--parent-credit", default=None, help="--source parent with a parent history written before its "
-                   "start-source attribution was recorded: what the parent started from, e.g. 'ECMWF open data, CC "
+    n.add_argument("--parent-credit", default=None, help="--source parent whose hand-off history records no start "
+                   "source (no DATA_LICENCES attribute): what the parent started from, e.g. 'ECMWF open data, CC "
                    "BY 4.0' (the maps must carry it)")
     n.add_argument("--no-handoff", action="store_true", help="a 12 km (parent row) run: do not write the parent "
                    "hand-off set (history_handoff) into its history")
@@ -411,9 +411,10 @@ def fetch_parent(cycle: datetime, case_dir: Path, hours: int, cfg, args) -> dict
     """The parent is our own run on this disk: check its hand-off history covers start .. start + hours."""
     run = args.parent_run
     if run is None or not Path(run).is_dir():
-        raise SystemExit(f"--source parent needs --parent-run DIR (a WOOF-NAM run written with history_handoff: "
-                         f"true); got {run}")
-    need = [cycle + timedelta(hours=h) for h in range(0, hours + 1, 3)]
+        raise SystemExit(f"--source parent needs --parent-run DIR (a woof-nam run folder whose history carries the "
+                         f"nest hand-off set); got {run}")
+    step = int((getattr(cfg, "raw", None) or {}).get("boco_interval_h") or 3)   # the parent's own spacing (door)
+    need = [cycle + timedelta(hours=h) for h in range(0, hours + 1, step)]
     miss = [f"wrfout_d01_{t:%Y-%m-%d_%H:%M:%S}" for t in need
             if not (Path(run) / f"wrfout_d01_{t:%Y-%m-%d_%H:%M:%S}").is_file()]
     return {"failed": [f"parent history missing: {miss[:4]}{' ...' if len(miss) > 4 else ''}"] if miss else [],
@@ -567,7 +568,6 @@ def main(argv=None) -> int:
         lat, lon = parse_center(a.center)
     t_all = time.perf_counter()
     out = a.out.resolve()
-    out.mkdir(parents=True, exist_ok=True)
     hours = float(a.hours)
     source, region = (domain.default_source(lat, lon, cycle) if a.source == "auto" else (a.source, "given"))
     if a.source != "auto" and source in FETCH and source != "parent" and not domain.serves(source, cycle):
@@ -583,12 +583,16 @@ def main(argv=None) -> int:
         why = _win.reach_error(source, cycle, hours)
         if why:
             raise SystemExit(f"woof-nam nest: refused: {why}")
+    parent_edges = None
     if source == "parent":
+        # every check of the parent before any folder or stage: its hand-off set, the hours it wrote, its credit
         a.parent_run = resolve_parent_run(a.parent_run)
+        parent_edges = parent_edge_hours(a.parent_run, cycle, hours, hourly=follow is not None)
     boco_age, boco_why = boco_age_for(source, cycle, a.boco_age_h, getattr(a, "window", None))
     if follow is not None:
         follow["landable"] = follow_door.landable(source, follow)
     credit, credit_lines = data_credits(source, parent_run=a.parent_run, given=a.parent_credit)
+    out.mkdir(parents=True, exist_ok=True)
     sampler = Sampler().start()
     stages, rec = {}, {"door": "woof-nam nest", "argv": sys.argv[1:] if argv is None else list(argv),
                        "start": cycle.isoformat(), "hours": hours, "source": source, "source_region": region,
@@ -641,13 +645,17 @@ def main(argv=None) -> int:
     if ncep is not None and g.get("firewx"):
         # NOAA's nam.tHHz.firewxnest_center_latlon (f4.1,1x,f6.1), with the woof-nam. prefix
         (out / f"woof-nam.t{cycle:%H}z.firewxnest_center_latlon").write_text(g["firewx"]["center_latlon"])
-    if follow is not None and source == "parent":
-        # a moving nest under our own parent lands every hour (follow.SOURCE_LANDING), so its boundaries are hourly:
-        # READ_BC names each interval's file from the forecast hour, and a window landing at hour H reads boco.H of its
-        # own boundary set (parent_bocos boco_interval_h 1); 3-hourly files would leave a landing at H = 1, 2, 4, ...
-        # with no file for its interval
-        cfgfile.write_text(domain.render(cfgfile.read_text(), {"boco_interval_h": "1"}, name))
-        keys["boco_interval_h"] = 1
+    if source == "parent":
+        # the edges come at the spacing the parent wrote (parent_edge_hours: every hour for a woof-nam run or a 12 km
+        # nest-door run); before, a one-way nest took them every 3 h from an hourly parent. A moving nest under our
+        # own parent lands every hour (follow.SOURCE_LANDING), so its boundaries must be hourly: READ_BC names each
+        # interval's file from the forecast hour, and a window landing at hour H reads boco.H of its own boundary set
+        # (parent_bocos boco_interval_h 1); 3-hourly files would leave a landing at H = 1, 2, 4, ... with no file
+        step_h = int(parent_edges["step_h"])
+        cfgfile.write_text(domain.render(cfgfile.read_text(), {"boco_interval_h": str(step_h)}, name))
+        keys["boco_interval_h"] = step_h
+        rec["parent_edges"] = parent_edges
+        print(f"woof-nam: {parent_edges['line']}", flush=True)
     rec.update(domain=name, grid=g, configfile=str(cfgfile), keys=keys)
     rec.setdefault("handoff", "on" if handoff else "off")
     done("domain")
@@ -839,6 +847,12 @@ def main(argv=None) -> int:
         cmd += ["--restart-every", str(a.restart_every), "--restart-keep", str(a.restart_keep),
                 "--restart-dir", str((a.restart_dir or run_dir / "restart").resolve())]
         rec["restart_every"] = str(a.restart_every)
+    elif a.resume is not None:
+        # a resume keeps the set's cadence (run_forecast reads it from the set) but writes where this door says:
+        # --restart-dir, else this run's own <out>/run/restart. Defect fixed (0.3.1): with neither passed on, the sets
+        # went into the first run's restart root and --restart-keep 1 deleted the set this run resumed from.
+        cmd += ["--restart-keep", str(a.restart_keep),
+                "--restart-dir", str((a.restart_dir or run_dir / "restart").resolve())]
     if getattr(a, "products", None):
         # an NCEP nest writes its own NOAA file (--ncep-nest conusnest -> the conusnest hiresf files)
         pset = a.products
@@ -1155,6 +1169,48 @@ def resolve_parent_run(parent_run) -> Path:
         raise SystemExit(f"--parent-run {parent_run}: {e}") from None
 
 
+#: how a user makes a parent a nest can start inside (the refusals below name it)
+MAKE_PARENT = ("`woof-nam run` on one card writes it by default (not with --no-handoff or --cards N, and not before "
+               "0.3.2), and so does `woof-nam nest --res-km 12`")
+
+
+def parent_edge_hours(parent_run, cycle: datetime, hours: float, hourly: bool = False) -> dict:
+    """The parent run's history as a nest's start and edges, checked before any folder or stage: the hand-off set
+    (parent_start.parent_grid) in the start hour's file, and the spacing of the hours it wrote over the nest's window
+    (1 h when every hour is there, else 3 h). Refuses in one line naming what is missing and how to make such a
+    parent; before, a parent without the set ran 38 s and stopped in init-parent-start with a traceback."""
+    from namgpu.init import parent_start
+    run = Path(parent_run)
+    first = parent_start.history_path(run, cycle)
+    if not first.is_file():
+        have = sorted(p.name[len("wrfout_d01_"):] for p in run.glob("wrfout_d01_*"))
+        raise SystemExit(f"woof-nam nest: refused: --source parent: {run} has no history at the nest's start "
+                         f"{cycle:%Y-%m-%d %H}Z ({first.name}); it holds {have[0] if have else 'none'} to "
+                         f"{have[-1] if have else 'none'}: give --start inside the parent run")
+    try:
+        parent_start.parent_grid(first)
+    except ValueError:
+        raise SystemExit(f"woof-nam nest: refused: --source parent: {first.name} in {run} carries no nest hand-off "
+                         f"set (the parent's land and water surface state and grid), so no nest can start from it. "
+                         f"{MAKE_PARENT[0].upper() + MAKE_PARENT[1:]}") from None
+    span = int(round(float(hours)))
+    times = [cycle + timedelta(hours=h) for h in range(0, span + 1)]
+    there = [parent_start.history_path(run, t).is_file() for t in times]
+    if all(there):
+        step = 1
+    else:
+        step = 3
+        miss = [t for t, ok in zip(times, there) if not ok and (t - cycle).total_seconds() % (3 * 3600) == 0]
+        if hourly or miss:
+            want = "every hour" if hourly else "every 3 h or every hour"
+            gone = [t for t, ok in zip(times, there) if not ok]
+            raise SystemExit(f"woof-nam nest: refused: --source parent: the nest needs the parent's history {want} "
+                             f"from {cycle:%Y-%m-%d %H}Z to +{span} h; {run} has no "
+                             f"{', '.join(f'{t:%Y-%m-%d_%H}' for t in gone[:4])}{' ...' if len(gone) > 4 else ''}")
+    return {"step_h": step, "times": len(range(0, span + 1, step)),
+            "line": f"edges every {step} h from the parent run {run} ({'every hour it wrote' if step == 1 else 'it wrote every 3 h'})"}
+
+
 def parent_credit(parent_run, given: str | None = None) -> dict:
     """What a parent run started from, from its hand-off history's global attributes (io_history_fields.handoff_attrs:
     START_SOURCE, DATA_CREDIT, DATA_LICENCES). A parent from before those were written needs --parent-credit: a nest
@@ -1174,8 +1230,12 @@ def parent_credit(parent_run, given: str | None = None) -> dict:
         return {"run": run.name, "source": f"given: {given}", "credit": given,
                 "lines": [f"start and boundaries: {given} (given with --parent-credit; the parent history does not "
                           f"record it)"]}
-    raise SystemExit(f"--source parent: {hist[0].name} records no start-source attribution (written before "
-                     f"io_history_fields.handoff_attrs carried DATA_LICENCES), so a CC BY credit the parent's start "
+    if not at.get("HANDOFF"):
+        raise SystemExit(f"woof-nam nest: refused: --source parent: {hist[0].name} in {run} carries no nest hand-off "
+                         f"set (the parent's land and water surface state and grid), so no nest can start from it. "
+                         f"{MAKE_PARENT[0].upper() + MAKE_PARENT[1:]}")
+    raise SystemExit(f"woof-nam nest: refused: --source parent: {hist[0].name} carries the hand-off set but no "
+                     f"start-source attribution (no DATA_LICENCES attribute), so a CC BY credit the parent's start "
                      f"needs could be missing from every map: pass --parent-credit 'TEXT' naming what the parent "
                      f"started from (e.g. 'NOAA/NCEP GFS (public domain)' or 'ECMWF open data, CC BY 4.0')")
 

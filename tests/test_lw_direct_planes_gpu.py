@@ -1,4 +1,4 @@
-"""NAMGPU_FAST_KERNELS=1 (experimental, off by default): long-wave bands 3 and 5 write straight into their
+"""The fast kernels (on by default from 0.3.2): long-wave bands 3 and 5 write straight into their
 g-point planes of the canonical pair. All 16 real band units on a seeded synthetic state, off against on: the same
 bits in taug and fracs, and bands 3 and 5 write into the pair's own planes only when the switch is on."""
 from __future__ import annotations

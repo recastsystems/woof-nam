@@ -253,6 +253,9 @@ def check(ctx, name: str = "covered") -> None:
     if kernels.kernel_guards():
         bad.append(f"{kernels.KERNEL_GUARDS_ENV}=1: the guarded BMJ and short-wave kernels have no adjoint (the "
                    "adjoint's kernels follow the released text); unset it for a recording")
+    if kernels.fast_math():
+        bad.append(f"{kernels.FAST_MATH_ENV}=1: the binary32 physics has no adjoint (the adjoint's kernels follow the "
+                   "released text) and moves the forecast the gradient is checked against; unset it for a recording")
     if bad:
         if name == "covered":
             other = "" if problems(ctx.cfg, "nam-default") else (

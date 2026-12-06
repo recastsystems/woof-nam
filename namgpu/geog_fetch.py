@@ -4,7 +4,7 @@ Every run reads the 30-arc-second terrain (gravity-wave drag). `woof-nam nest`, 
 the 12 km parent also build their static fields from six land sets: land use, soil texture, green fraction, albedo,
 maximum snow albedo and deep-soil temperature (namgpu.init.static_build.DATASETS, the one table this door, the static
 build, the nest door's check and `woof-nam doctor` all read). This door hands those names to `gpuwm fetch-geog`,
-which downloads each pinned archive, checks it and unpacks it: about 2.0 GiB of downloads, 0.4 GiB read to build the
+which downloads each pinned archive, checks it and unpacks it: about 2.4 GiB of downloads (2,611,334,879 bytes on 6 Dec 2026), 0.4 GiB read to build the
 soil temperature, about 26 GiB on disk. `--terrain-only` stages the terrain alone (174 MiB download, 1.8 GiB on
 disk), which is all the 12 km `woof-nam run` reads.
 

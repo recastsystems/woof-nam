@@ -97,8 +97,9 @@ def parent_grid(path: Path) -> dict:
         have = set(nc.variables)
     miss = [k for k in GRID_ATTRS if k not in attrs]
     if miss or not attrs.get("HANDOFF"):
-        raise ValueError(f"{UNIT}: {path.name} carries no parent hand-off set (attributes {miss} missing): run the "
-                         "parent with the configfile key history_handoff: true")
+        raise ValueError(f"{UNIT}: {path.name} carries no nest hand-off set (attributes {miss} missing): `woof-nam "
+                         "run` on one card writes it by default (not with --no-handoff or --cards N, and not before "
+                         "0.3.2), and so does `woof-nam nest --res-km 12`")
     pg = {k[len("PARENT_"):].lower(): (int(attrs[k]) if k.endswith(("IM", "JM", "LM", "LNSH", "LNSV"))
                                        else float(attrs[k])) for k in GRID_ATTRS}
     pg["fields"] = have

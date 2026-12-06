@@ -278,15 +278,200 @@ def write_payload(path: Path, payload: dict) -> Path:
     return path
 
 
+# The parallel history writer (on by default; NAMGPU_HISTORY_PAR_ZLIB=0 writes through netCDF4 alone). The same
+# NetCDF-4 file as _write_payload's netCDF4 path (dimensions, variables, global attributes, zlib level 1 with byte
+# shuffle), made in two steps: netCDF4 creates the file with every variable declared, then each variable's chunks are
+# shuffled and deflated on the host's cores in parallel and stored with HDF5's H5Dwrite_chunk, which writes a chunk
+# already filtered. Each chunk is one or more whole levels, so no chunk is padded. Every value decodes to the same
+# float32 word; the chunk shape and the compressed bytes are this writer's (tests/test_history_par_zlib.py). A 12 km
+# frame (954 x 835 x 60, 116 fields) is compressed by one core in the netCDF4 path. Any failure here leaves nothing
+# behind and the netCDF4 path writes the frame.
+PAR_ZLIB_ENV = "NAMGPU_HISTORY_PAR_ZLIB"
+_H5_LIB = None
+
+
+def _loaded_hdf5() -> str | None:
+    """The HDF5 shared library this process loaded for netCDF4 (Linux /proc/self/maps), or None."""
+    import netCDF4  # noqa: F401,PLC0415  (loads its HDF5)
+    try:
+        maps = Path("/proc/self/maps").read_text()
+    except OSError:
+        return None
+    libs = sorted({ln.split()[-1] for ln in maps.splitlines()
+                   if "/libhdf5" in ln and "hdf5_hl" not in ln and ln.split()[-1].startswith("/")})
+    if not libs:
+        return None
+    nc_libs = str(Path(netCDF4.__file__).resolve().parent.parent)
+    own = [p for p in libs if p.startswith(nc_libs) and "netcdf4" in p.lower()]
+    if own:
+        return own[0]
+    return libs[0] if len(libs) == 1 else None
+
+
+def _h5_lib():
+    """ctypes handle on netCDF4's own HDF5 with the five calls the writer makes, or None (the netCDF4 path)."""
+    global _H5_LIB
+    if _H5_LIB is None:
+        _H5_LIB = False
+        try:
+            import ctypes  # noqa: PLC0415
+            path = _loaded_hdf5()
+            if path:
+                # PyDLL: the GIL is held through each HDF5 call. With the history writer as a thread of the
+                # forecast (NAMGPU_HISTORY_WRITERS=0) another thread cannot enter the library (not built
+                # thread-safe) from Python while one of these calls runs inside it. The chunks are still
+                # compressed in parallel (zlib releases the GIL); the stores were serial already.
+                h5 = ctypes.PyDLL(path)
+                hid_t, herr_t, hsize_p = ctypes.c_int64, ctypes.c_int, ctypes.POINTER(ctypes.c_uint64)
+                h5.H5Fopen.argtypes, h5.H5Fopen.restype = [ctypes.c_char_p, ctypes.c_uint, hid_t], hid_t
+                h5.H5Fclose.argtypes, h5.H5Fclose.restype = [hid_t], herr_t
+                h5.H5Dopen2.argtypes, h5.H5Dopen2.restype = [hid_t, ctypes.c_char_p, hid_t], hid_t
+                h5.H5Dclose.argtypes, h5.H5Dclose.restype = [hid_t], herr_t
+                h5.H5Dset_extent.argtypes, h5.H5Dset_extent.restype = [hid_t, hsize_p], herr_t
+                h5.H5Dwrite_chunk.argtypes = [hid_t, hid_t, ctypes.c_uint32, hsize_p, ctypes.c_size_t, ctypes.c_void_p]
+                h5.H5Dwrite_chunk.restype = herr_t
+                _H5_LIB = h5
+        except (OSError, AttributeError, ImportError):
+            _H5_LIB = False
+    return _H5_LIB or None
+
+
+def _shuffle4_zlib(chunk: np.ndarray, level: int = 1) -> bytes:
+    """HDF5's byte shuffle of float32 words (byte k of every word together), then zlib at ``level``: the bytes
+    HDF5's shuffle and deflate filters store for the same chunk."""
+    import zlib  # noqa: PLC0415
+    u8 = np.ascontiguousarray(chunk, dtype=np.float32).view(np.uint8).reshape(-1, 4)
+    return zlib.compress(np.ascontiguousarray(u8.T).tobytes(), level)
+
+
+def chunk_shape(shape: tuple) -> tuple:
+    """The Time-first chunk of a variable of ``shape`` (without Time): a 2-D field whole; a 3-D field in slabs of
+    whole levels (2 levels of a large plane, 4 of a small one, 1 when the count is odd)."""
+    if len(shape) != 3:
+        return (1,) + tuple(int(s) for s in shape)
+    nz, ny, nx = (int(s) for s in shape)
+    if ny * nx >= 250_000:
+        cz = 2 if nz % 2 == 0 else 1
+    else:
+        cz = 4 if nz % 4 == 0 else (2 if nz % 2 == 0 else 1)
+    return (1, cz, ny, nx)
+
+
+def _zlib_threads() -> int:
+    from namgpu import cores  # noqa: PLC0415
+    from namgpu.io import io_history  # noqa: PLC0415
+    return max(1, min(24, cores.usable() // max(1, io_history.writers())))
+
+
+def _write_payload_h5par(path: Path, payload: dict) -> bool:
+    """Write the frame as _write_payload's netCDF4 path does, with the chunks compressed in parallel. True when
+    written; False (nothing written that the netCDF4 path will not replace) when it cannot."""
+    import ctypes  # noqa: PLC0415
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    import netCDF4  # noqa: PLC0415
+
+    h5 = _h5_lib()
+    if h5 is None:
+        return False
+    valid = payload["valid"]
+    d = payload["dims"]
+    variables = [("XLAT", np.ascontiguousarray(payload["xlat"], dtype=np.float32), DIMS2),
+                 ("XLONG", np.ascontiguousarray(payload["xlon"], dtype=np.float32), DIMS2)]
+    variables += [(name, arr, dims) for name, arr, dims in payload["fields"]]
+    with netCDF4.Dataset(path, "w", format="NETCDF4") as nc:
+        nc.createDimension("Time", None)
+        nc.createDimension("DateStrLen", 19)
+        nc.createDimension("south_north", d["south_north"])
+        nc.createDimension("west_east", d["west_east"])
+        nc.createDimension("bottom_top", d["bottom_top"])
+        nc.createDimension("bottom_top_stag", d["bottom_top"] + 1)
+        soil = {f[1].shape[0] for f in payload["fields"] if f[2][0] == "soil_layers_stag"}
+        if soil:
+            nc.createDimension("soil_layers_stag", soil.pop())
+        t = nc.createVariable("Times", "S1", ("Time", "DateStrLen"))
+        t[0, :] = netCDF4.stringtochar(np.array([valid.strftime("%Y-%m-%d_%H:%M:%S")], "S19"))
+        xt = nc.createVariable("XTIME", "f4", ("Time",))
+        xt[0] = payload["xtime_min"]
+        for name, arr, dims in variables:
+            nc.createVariable(name, "f4", ("Time",) + tuple(dims), zlib=True, complevel=1, shuffle=True,
+                              chunksizes=chunk_shape(arr.shape))
+        _global_attrs(nc, payload)
+
+    tasks = []
+    for name, arr, _dims in variables:
+        cs = chunk_shape(arr.shape)
+        if arr.ndim == 3:
+            tasks += [(name, (0, z0, 0, 0), arr[z0:z0 + cs[1]]) for z0 in range(0, int(arr.shape[0]), cs[1])]
+        else:
+            tasks.append((name, (0,) * (1 + arr.ndim), arr))
+
+    u64 = ctypes.c_uint64
+    fid = h5.H5Fopen(str(path).encode(), 1, 0)          # H5F_ACC_RDWR, H5P_DEFAULT
+    if fid < 0:
+        return False
+    dsets = {}
+    try:
+        for name, arr, _dims in variables:
+            did = h5.H5Dopen2(fid, name.encode(), 0)
+            if did < 0:
+                return False
+            dsets[name] = did
+            if h5.H5Dset_extent(did, (u64 * (1 + arr.ndim))(1, *(int(s) for s in arr.shape))) < 0:
+                return False
+        with ThreadPoolExecutor(max_workers=_zlib_threads()) as ex:
+            for name, off, buf in ex.map(lambda t: (t[0], t[1], _shuffle4_zlib(t[2], 1)), tasks):
+                if h5.H5Dwrite_chunk(dsets[name], 0, 0, (u64 * len(off))(*off), len(buf), buf) < 0:
+                    return False
+    finally:
+        for did in dsets.values():
+            h5.H5Dclose(did)
+        h5.H5Fclose(fid)
+    return True
+
+
+def _global_attrs(nc, payload: dict) -> None:
+    """The global attributes of a history frame, in their order (both writers)."""
+    d = payload["dims"]
+    start = payload["start"]
+    nc.MAP_PROJ = 203
+    nc.CEN_LAT = payload["cen_lat"]
+    nc.CEN_LON = payload["cen_lon"]
+    nc.POLE_LAT = payload["pole_lat"]
+    nc.POLE_LON = payload["pole_lon"]
+    nc.DX = payload["dx"]
+    nc.DY = payload["dy"]
+    nc.WEST_EAST_GRID_DIMENSION = d["west_east"] + 1
+    nc.SOUTH_NORTH_GRID_DIMENSION = d["south_north"] + 1
+    nc.BOTTOM_TOP_GRID_DIMENSION = d["bottom_top"] + 1
+    nc.START_DATE = start.strftime("%Y-%m-%d_%H:%M:%S")
+    nc.SIMULATION_START_DATE = nc.START_DATE
+    nc.TITLE = history_title(_res_from_dy(payload["dy"]), bool(payload.get("handoff")))
+    if "lnsh" in payload:                      # the boundary rows on each side (maps.edge_rows leaves them off)
+        nc.LNSH = payload["lnsh"]
+        nc.LNSV = payload["lnsv"]
+    for k, v in (payload.get("handoff") or {}).items():
+        setattr(nc, k, v)                      # parent grid keys (io_history_fields.handoff_attrs)
+    for k, v in (payload.get("follow") or {}).items():
+        setattr(nc, k, v)                      # storm-following window (window.history_attrs)
+
+
 def _write_payload(path: Path, payload: dict) -> Path:
     import netCDF4  # noqa: PLC0415
 
-    valid, start = payload["valid"], payload["start"]
+    valid = payload["valid"]
     d = payload["dims"]
     # zlib level 1 with byte shuffle, except a catalog frame (namgpu/outputs.py: payload "zlib" False), written raw:
     # the same values, so whatever is read or drawn from it is the same; 22 s of one core less a 12 km frame
     z = bool(payload.get("zlib", True))
-    pack = {"zlib": True, "complevel": 1, "shuffle": True} if z else {"zlib": False}
+    if z and os.environ.get(PAR_ZLIB_ENV, "").strip() != "0":
+        try:
+            if _write_payload_h5par(path, payload):
+                return path
+        except Exception as e:  # noqa: BLE001  (the netCDF4 path below writes the frame from scratch)
+            print(f"woof-nam: history {Path(path).name}: parallel writer failed ({type(e).__name__}: {e}); "
+                  "written by netCDF4 alone", flush=True)
+    pack ={"zlib": True, "complevel": 1, "shuffle": True} if z else {"zlib": False}
     with netCDF4.Dataset(path, "w", format="NETCDF4") as nc:
         nc.createDimension("Time", None)
         nc.createDimension("DateStrLen", 19)
@@ -309,26 +494,7 @@ def _write_payload(path: Path, payload: dict) -> Path:
             # measured no better than 3 % smaller, README "Output size")
             v = nc.createVariable(name, "f4", ("Time",) + dims, **pack)
             v[0] = arr
-        nc.MAP_PROJ = 203
-        nc.CEN_LAT = payload["cen_lat"]
-        nc.CEN_LON = payload["cen_lon"]
-        nc.POLE_LAT = payload["pole_lat"]
-        nc.POLE_LON = payload["pole_lon"]
-        nc.DX = payload["dx"]
-        nc.DY = payload["dy"]
-        nc.WEST_EAST_GRID_DIMENSION = d["west_east"] + 1
-        nc.SOUTH_NORTH_GRID_DIMENSION = d["south_north"] + 1
-        nc.BOTTOM_TOP_GRID_DIMENSION = d["bottom_top"] + 1
-        nc.START_DATE = start.strftime("%Y-%m-%d_%H:%M:%S")
-        nc.SIMULATION_START_DATE = nc.START_DATE
-        nc.TITLE = history_title(_res_from_dy(payload["dy"]), bool(payload.get("handoff")))
-        if "lnsh" in payload:                      # the boundary rows on each side (maps.edge_rows leaves them off)
-            nc.LNSH = payload["lnsh"]
-            nc.LNSV = payload["lnsv"]
-        for k, v in (payload.get("handoff") or {}).items():
-            setattr(nc, k, v)                      # parent grid keys (io_history_fields.handoff_attrs)
-        for k, v in (payload.get("follow") or {}).items():
-            setattr(nc, k, v)                      # storm-following window (window.history_attrs)
+        _global_attrs(nc, payload)
     return path
 
 

@@ -123,9 +123,47 @@ def launch(im, jm, lm, tbl, arrs, outs, *, laersw=True, laerlw=True, ivflip=1,
         raise ValueError(f"{UNIT}: laerlw with lalwflg off: the Fortran copies {NBDLW} lw bands from an "
                          "array with no lw bands. Pass laerlw=False.")
     _check_inputs(arrs, lm, ivflip)
-    kern = kernels.get(UNIT, KERNEL)
     scope = stream if stream is not None else contextlib.nullcontext()
     i32 = np.int32
+    if kernels.fast_math() and kernels.LAUNCH_HOOK is None:
+        import cupy as cp  # noqa: PLC0415
+        n = int(im) * int(jm)
+        scr = getattr(launch, "_fast_scr", None)
+        if scr is None or scr[0] != (n, int(lm)):
+            scr = ((n, int(lm)), {
+                "idmaer": cp.empty((lm, n), dtype=cp.uint8),
+                "ih1": cp.empty((lm, n), dtype=cp.uint8),
+                "ih2": cp.empty((lm, n), dtype=cp.uint8),
+                "delz": cp.empty((lm, n), dtype=cp.float32),
+                "rdrh": cp.empty((lm, n), dtype=cp.float32),
+                "cmix": cp.empty((10, n), dtype=cp.float32),
+                "denn": cp.empty((2, n), dtype=cp.float32),
+            })
+            launch._fast_scr = scr
+        sc = scr[1]
+        k_prep = kernels.get(UNIT, "phys_rrtm_aer_prep")
+        k_band = kernels.get(UNIT, "phys_rrtm_aer_bands_fast")
+        nb = (n + 127) // 128
+        with scope:
+            k_prep(kernels.grid_cols(im, jm), kernels.BLOCK_COL, (
+                arrs["prsi"], arrs["dz"], arrs["hz"], arrs["rhlay"],
+                arrs["alon"], arrs["alat"], arrs["slmsk"],
+                tbl["haer"], tbl["prsref"], tbl["sigref"], tbl["rhlev"],
+                tbl["cmixg"], tbl["denng"], tbl["idxcg"], tbl["kprfg"],
+                sc["idmaer"], sc["ih1"], sc["ih2"], sc["delz"], sc["rdrh"], sc["cmix"], sc["denn"],
+                i32(im), i32(jm), i32(lm), i32(ivflip),
+            ))
+            k_band((nb, int(nswlwbd), 1), (128, 1, 1), (
+                sc["idmaer"], sc["ih1"], sc["ih2"], sc["delz"], sc["rdrh"], sc["cmix"], sc["denn"],
+                tbl["extrhi"], tbl["scarhi"], tbl["ssarhi"], tbl["asyrhi"],
+                tbl["extrhd"], tbl["scarhd"], tbl["ssarhd"], tbl["asyrhd"],
+                tbl["extstra"], outs["aerosw"], outs["aerolw"],
+                i32(im), i32(jm), i32(lm), i32(int(laersw)), i32(int(laerlw)), i32(ivflip),
+                i32(nswbnd), i32(nlwbnd), i32(nswlwbd),
+            ))
+        return outs
+
+    kern = kernels.get(UNIT, KERNEL)
     with scope:
         kern(kernels.grid_cols(im, jm), kernels.BLOCK_COL, (
             arrs["prsi"], arrs["dz"], arrs["hz"], arrs["rhlay"],
@@ -187,9 +225,45 @@ def run_call(*, prsi, dz, hz, rhlay, alon, alat, slmsk, laersw, laerlw, imax, nl
     nswbnd, nlwbnd, nswlwbd = bands(laswflg, lalwflg, lalw1bd)
     if nlay > LM_MAX:
         raise ValueError(f"{UNIT}: nlay={nlay} exceeds the kernel scratch bound {LM_MAX}")
-    kern = kernels.get(UNIT, KERNEL)
     scope = stream if stream is not None else contextlib.nullcontext()
     i32 = np.int32
+    if kernels.fast_math() and kernels.LAUNCH_HOOK is None:
+        import cupy as cp  # noqa: PLC0415
+        n = int(imax)
+        scr = getattr(launch, "_fast_scr", None)
+        if scr is None or scr[0] != (n, int(nlay)):
+            scr = ((n, int(nlay)), {
+                "idmaer": cp.empty((nlay, n), dtype=cp.uint8),
+                "ih1": cp.empty((nlay, n), dtype=cp.uint8),
+                "ih2": cp.empty((nlay, n), dtype=cp.uint8),
+                "delz": cp.empty((nlay, n), dtype=cp.float32),
+                "rdrh": cp.empty((nlay, n), dtype=cp.float32),
+                "cmix": cp.empty((10, n), dtype=cp.float32),
+                "denn": cp.empty((2, n), dtype=cp.float32),
+            })
+            launch._fast_scr = scr
+        sc = scr[1]
+        k_prep = kernels.get(UNIT, "phys_rrtm_aer_prep")
+        k_band = kernels.get(UNIT, "phys_rrtm_aer_bands_fast")
+        nb = (n + 127) // 128
+        with scope:
+            k_prep(kernels.grid_cols(imax, 1), kernels.BLOCK_COL, (
+                prsi, dz, hz, rhlay, alon, alat, slmsk,
+                tbl["haer"], tbl["prsref"], tbl["sigref"], tbl["rhlev"],
+                tbl["cmixg"], tbl["denng"], tbl["idxcg"], tbl["kprfg"],
+                sc["idmaer"], sc["ih1"], sc["ih2"], sc["delz"], sc["rdrh"], sc["cmix"], sc["denn"],
+                i32(imax), i32(1), i32(nlay), i32(ivflip),
+            ))
+            k_band((nb, int(nswlwbd), 1), (128, 1, 1), (
+                sc["idmaer"], sc["ih1"], sc["ih2"], sc["delz"], sc["rdrh"], sc["cmix"], sc["denn"],
+                tbl["extrhi"], tbl["scarhi"], tbl["ssarhi"], tbl["asyrhi"],
+                tbl["extrhd"], tbl["scarhd"], tbl["ssarhd"], tbl["asyrhd"],
+                tbl["extstra"], aerosw, aerolw,
+                i32(imax), i32(1), i32(nlay), i32(int(laersw)), i32(int(laerlw)), i32(ivflip),
+                i32(nswbnd), i32(nlwbnd), i32(nswlwbd),
+            ))
+        return {"aerosw": aerosw, "aerolw": aerolw}
+    kern = kernels.get(UNIT, KERNEL)
     with scope:
         kern(kernels.grid_cols(imax, 1), kernels.BLOCK_COL, (
             prsi, dz, hz, rhlay, alon, alat, slmsk,

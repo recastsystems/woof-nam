@@ -76,7 +76,8 @@ def run(ctx):
 
     u1d = st.add("U1D", shape3)
     v1d = st.add("V1D", shape3)
-    pf = {n: st.add(n, shape3) for n in
+    _use_fast = kernels.fast_math() and kernels.LAUNCH_HOOK is None
+    pf = None if _use_fast else {n: st.add(n, shape3) for n in
           ("PFXX1", "PFYX1", "PFNEX1", "PFNWX1", "PFXY1", "PFYY1", "PFNEY1", "PFNWY1")}
 
     dxv = _grid_const(st, "DXV", g.dxv)
@@ -117,14 +118,26 @@ def run(ctx):
             pdop_uv = st.fields.get("PDOP_UV")
             if pdop_uv is None:
                 raise RuntimeError("dyn-adv1-horiz-uv: PDOP_UV missing; dyn-adv1-vert-uv must run first in the step")
-            kernels.get(UNIT, "adv1_uv_horiz")(
-                kernels.grid_2d(im, jm, lm), kernels.BLOCK_2D,
-                (np.int32(im), np.int32(jm), np.int32(lm),
-                 np.int32(ibeg - 1), np.int32(iend - 1),
-                 np.int32(jbeg - 1), np.int32(jend - 1),
-                 np.float32(g.dyv), rdyv,
-                 dxv, rdxv, fad, dsg2, pdsg1,
-                 pdop_uv, u1d, v1d,
-                 pf["PFXX1"], pf["PFYX1"], pf["PFNEX1"], pf["PFNWX1"],
-                 pf["PFXY1"], pf["PFYY1"], pf["PFNEY1"], pf["PFNWY1"],
-                 st.TCU, st.TCV))
+            if _use_fast:
+                kernels.get(UNIT, "adv1_uv_horiz_fast")(
+                    kernels.grid_2d(im, jm, lm), kernels.BLOCK_2D,
+                    (np.int32(im), np.int32(jm), np.int32(lm),
+                     np.int32(ibeg - 1), np.int32(iend - 1),
+                     np.int32(jbeg - 1), np.int32(jend - 1),
+                     np.float32(g.dyv), rdyv,
+                     dxv, rdxv, fad, dsg2, pdsg1,
+                     pdop_uv, u1d, v1d,
+                     st["PFX"], st["PFY"], st["PFNE"], st["PFNW"],
+                     st.TCU, st.TCV))
+            else:
+                kernels.get(UNIT, "adv1_uv_horiz")(
+                    kernels.grid_2d(im, jm, lm), kernels.BLOCK_2D,
+                    (np.int32(im), np.int32(jm), np.int32(lm),
+                     np.int32(ibeg - 1), np.int32(iend - 1),
+                     np.int32(jbeg - 1), np.int32(jend - 1),
+                     np.float32(g.dyv), rdyv,
+                     dxv, rdxv, fad, dsg2, pdsg1,
+                     pdop_uv, u1d, v1d,
+                     pf["PFXX1"], pf["PFYX1"], pf["PFNEX1"], pf["PFNWX1"],
+                     pf["PFXY1"], pf["PFYY1"], pf["PFNEY1"], pf["PFNWY1"],
+                     st.TCU, st.TCV))

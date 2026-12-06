@@ -21,6 +21,9 @@ KERNEL = "dyn_updateuv"
 
 
 def run(ctx):
+    if getattr(ctx, "_pgforce_fused_updateuv", False):
+        ctx._pgforce_fused_updateuv = False
+        return
     st = ctx.st
     g = ctx.grid
     im, jm, lm = int(g.im), int(g.jm), int(g.lm)

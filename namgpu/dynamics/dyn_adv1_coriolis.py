@@ -84,12 +84,26 @@ def run(ctx):
     v = _need(st, "V", "the state load")
     up = _need(st, "UP", "the state load")
     vp = _need(st, "VP", "the state load")
+    u1d = st.add("U1D", shape3)
+    v1d = st.add("V1D", shape3)
+    grid = kernels.grid_2d(im, jm, lm)
+    block = kernels.BLOCK_2D
+    scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
+    if kernels.fast_math() and kernels.LAUNCH_HOOK is None:
+        _need(st, "PFX", "dyn-dht")
+        kern = kernels.get(UNIT, "adv1_coriolis_fast")
+        with scope:
+            kern(grid, block, (
+                np.int32(im), np.int32(jm), np.int32(lm),
+                np.float32(ctx.dt), CFC, BFC,
+                u, v, up, vp, curv, f2d, u1d, v1d, st.TCU, st.TCV,
+            ))
+        return
+
     pfx = _need(st, "PFX", "dyn-dht")
     pfy = _need(st, "PFY", "dyn-dht")
     pfne = _need(st, "PFNE", "dyn-dht")
     pfnw = _need(st, "PFNW", "dyn-dht")
-    u1d = st.add("U1D", shape3)
-    v1d = st.add("V1D", shape3)
     pfxx1 = st.add("PFXX1", shape3)
     pfyx1 = st.add("PFYX1", shape3)
     pfnex1 = st.add("PFNEX1", shape3)
@@ -100,8 +114,6 @@ def run(ctx):
     pfnwy1 = st.add("PFNWY1", shape3)
 
     kern = kernels.get(UNIT, KERNEL)
-    grid = kernels.grid_2d(im, jm, lm)
-    block = kernels.BLOCK_2D
     args = (
         np.int32(im), np.int32(jm), np.int32(lm),
         np.float32(ctx.dt), CFC, BFC,
@@ -109,6 +121,5 @@ def run(ctx):
         pfx, pfy, pfne, pfnw,
         pfxx1, pfyx1, pfnex1, pfnwx1, pfxy1, pfyy1, pfney1, pfnwy1,
     )
-    scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
     with scope:
         kern(grid, block, args)

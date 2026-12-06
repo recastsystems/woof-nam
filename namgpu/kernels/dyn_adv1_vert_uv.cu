@@ -148,3 +148,126 @@ extern "C" __global__ void dyn_adv1_vert_uv(
 #undef U3
 #undef V3
 #undef PSG4
+#ifdef NAMGPU_FAST_KERNELS
+// Fast path (NAMGPU_FAST_KERNELS=1, LM <= 64): keeps tridiagonal scratch in per-thread L1/local
+// memory instead of writing+reading 4 full 3-D HBM arrays (1.53 GB/step on 12 km), caches
+// dsg2/pdsg1 in __shared__, and streams U/V levels through registers (1 load/level instead of 3).
+// Bit-for-bit identical arithmetic to dyn_adv1_vert_uv.
+extern "C" __global__ __launch_bounds__(128, 2) void dyn_adv1_vert_uv_fast(
+    const int IM, const int JM, const int LM,
+    const float dt,
+    const float* __restrict__ dsg2,
+    const float* __restrict__ pdsg1,
+    const float* __restrict__ pd,
+    const float* __restrict__ pdo,
+    const float* __restrict__ psgdt,
+    const float* __restrict__ u,
+    const float* __restrict__ v,
+    float* __restrict__ tcu,
+    float* __restrict__ tcv,
+    float* __restrict__ pdop_out)
+{
+    __shared__ float s_dsg2[64];
+    __shared__ float s_pdsg1[64];
+    if (threadIdx.x < LM) {
+        s_dsg2[threadIdx.x] = dsg2[threadIdx.x];
+        s_pdsg1[threadIdx.x] = pdsg1[threadIdx.x];
+    }
+    __syncthreads();
+
+    COLUMN_IJ(IM, JM)
+    if (i0 < 1 || i0 > IM - 3 || j0 < 1 || j0 > JM - 3) return;
+
+    const float dts = dt * (0.25f * 0.25f);
+    const float w1 = 0.9f;
+    const float w2 = 2.0f - w1;
+    const size_t stride = (size_t)IM * (size_t)JM;
+    const size_t c2 = IDX2(i0, j0, IM);
+    const float pdop = (pd[c2] + pd[c2 + 1] + pd[c2 + IM] + pd[c2 + IM + 1]
+                        + pdo[c2] + pdo[c2 + 1] + pdo[c2 + IM] + pdo[c2 + IM + 1]) * 0.125f;
+    pdop_out[c2] = pdop;
+
+    float rcmw_a[64], crw_a[64], rstu_a[64], rstv_a[64];
+
+    // l0 = 0
+    const float* p_psg = psgdt + c2;
+    const float* p_u = u + c2;
+    const float* p_v = v + c2;
+
+    float pvvlo = (p_psg[0] + p_psg[1] + p_psg[IM] + p_psg[IM + 1]) * dts;
+    float vvlo = pvvlo / (s_dsg2[0] * pdop + s_pdsg1[0]);
+    float cmw = -vvlo * w2 + 1.0f;
+    float rcmw_p = 1.0f / cmw;
+    float crw_p = vvlo * w2;
+    float u_cur = p_u[0];
+    float u_nxt = p_u[stride];
+    float v_cur = p_v[0];
+    float v_nxt = p_v[stride];
+    float rstu_p = (-vvlo * w1) * (u_nxt - u_cur) + u_cur;
+    float rstv_p = (-vvlo * w1) * (v_nxt - v_cur) + v_cur;
+    rcmw_a[0] = rcmw_p;
+    crw_a[0] = crw_p;
+    rstu_a[0] = rstu_p;
+    rstv_a[0] = rstv_p;
+
+    float u_prv = u_cur; u_cur = u_nxt;
+    float v_prv = v_cur; v_cur = v_nxt;
+
+    // l0 = 1 .. LM-2
+    for (int l0 = 1; l0 <= LM - 2; ++l0) {
+        const size_t off = (size_t)l0 * stride;
+        const float rdp = 1.0f / (s_dsg2[l0] * pdop + s_pdsg1[l0]);
+        const float pvvup = pvvlo;
+        const float* pl = p_psg + off;
+        pvvlo = (pl[0] + pl[1] + pl[IM] + pl[IM + 1]) * dts;
+        const float vvup = pvvup * rdp;
+        vvlo = pvvlo * rdp;
+        const float cf = -vvup * w2 * rcmw_p;
+        cmw = -crw_p * cf + ((vvup - vvlo) * w2 + 1.0f);
+        const float rcmw_l = 1.0f / cmw;
+        const float crw_l = vvlo * w2;
+        u_nxt = p_u[off + stride];
+        v_nxt = p_v[off + stride];
+        const float rstu_l = -rstu_p * cf + u_cur - ((u_cur - u_prv) * vvup + (u_nxt - u_cur) * vvlo) * w1;
+        const float rstv_l = -rstv_p * cf + v_cur - ((v_cur - v_prv) * vvup + (v_nxt - v_cur) * vvlo) * w1;
+        rcmw_a[l0] = rcmw_l;
+        crw_a[l0] = crw_l;
+        rstu_a[l0] = rstu_l;
+        rstv_a[l0] = rstv_l;
+        rcmw_p = rcmw_l;
+        crw_p = crw_l;
+        rstu_p = rstu_l;
+        rstv_p = rstv_l;
+        u_prv = u_cur; u_cur = u_nxt;
+        v_prv = v_cur; v_cur = v_nxt;
+    }
+
+    // l0 = LM-1
+    const int lt = LM - 1;
+    const float vvup_t = pvvlo / (s_dsg2[lt] * pdop + s_pdsg1[lt]);
+    const float cf_t = -vvup_t * w2 * rcmw_p;
+    cmw = -crw_p * cf_t + (vvup_t * w2 + 1.0f);
+    const float rcmw_t = 1.0f / cmw;
+    const float rstu_t = -rstu_p * cf_t + u_cur - (u_cur - u_prv) * vvup_t * w1;
+    const float rstv_t = -rstv_p * cf_t + v_cur - (v_cur - v_prv) * vvup_t * w1;
+    float tcu_next = rstu_t * rcmw_t - u_cur;
+    float tcv_next = rstv_t * rcmw_t - v_cur;
+    tcu[c2 + (size_t)lt * stride] = tcu_next;
+    tcv[c2 + (size_t)lt * stride] = tcv_next;
+    float u_above = u_cur;
+    float v_above = v_cur;
+
+    // backward sweep l0 = LM-2 .. 0
+    for (int l0 = LM - 2; l0 >= 0; --l0) {
+        const size_t k = c2 + (size_t)l0 * stride;
+        const float u_l = u[k];
+        const float v_l = v[k];
+        tcu_next = (-crw_a[l0] * (u_above + tcu_next) + rstu_a[l0]) * rcmw_a[l0] - u_l;
+        tcv_next = (-crw_a[l0] * (v_above + tcv_next) + rstv_a[l0]) * rcmw_a[l0] - v_l;
+        tcu[k] = tcu_next;
+        tcv[k] = tcv_next;
+        u_above = u_l;
+        v_above = v_l;
+    }
+}
+#endif  // NAMGPU_FAST_KERNELS

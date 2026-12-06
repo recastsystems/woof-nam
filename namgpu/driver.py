@@ -470,6 +470,192 @@ class Driver:
             return v
         return self._indx(v)
 
+
+    # Step groups as CUDA graphs (on by default with the fast kernels, NAMGPU_CUDA_GRAPHS=0 runs every step eagerly).
+    # A group is run eagerly once per key (compiles, allocates), captured on its second run and replayed after that,
+    # with the same words as the eager steps (README "Speed and memory"). Only where every captured launch is the same on each
+    # replay: one card, the full memory path (the fit path frees and re-allocates work arrays inside a step), no
+    # recording (namgpu.ad), no per-unit halo hashing, not the first two steps. The physics group only in the NAM
+    # base plan (other suites' units decide on the host from the step number), never on a radiation, bucket-reset
+    # or BMJ history/radiation step; the dynamics group never on a boundary-read step. A step key that changes
+    # between replays (dt, the cadences) has its own graph.
+    def _graphs_enabled(self, multi, _fit, halo) -> bool:
+        from . import kernels as _k
+        if _os.environ.get("NAMGPU_CUDA_GRAPHS", "").strip() == "0":
+            return False
+        return (_k.fast_kernels() and _k.LAUNCH_HOOK is None
+                and self.ctx.stream is not None and multi is None
+                and not _fit and not halo.UNIT_HASH
+                and not self.ctx.first_step and abs(int(self.ctx.ntimestep)) >= 2)
+
+    def _graph_addrs(self) -> dict:
+        """{name: device address} of every array the state, the boundary arrays and the tables hold now: what a
+        captured group may have baked in."""
+        import cupy as cp
+        ctx = self.ctx
+        out = {}
+        for pfx, d in (("st/", ctx.st.fields), ("bc/", ctx.bc if isinstance(ctx.bc, dict) else {}),
+                       ("tb/", ctx.tables)):
+            for k, v in d.items():
+                if isinstance(v, cp.ndarray):
+                    out[pfx + str(k)] = v.data.ptr
+        return out
+
+    def _graphs_still_valid(self, rec) -> bool:
+        """Every array the capture saw is still where it was. A caller that rebinds the state between steps (namgpu.ad
+        puts a saved state back with fresh tables and drops arrays it did not save) moves them: the graphs are
+        dropped and the step runs eagerly, so no replay writes to an address the run no longer owns."""
+        now = self._graph_addrs()
+        return all(now.get(n) == p for n, p in rec[3].items())
+
+    def _phys_graph_plan(self) -> bool:
+        """The run's physics plan is the NAM base plan (the units whose host side does not change between the
+        replays of one key)."""
+        return (list(self.physics) == list(PHYSICS)
+                and str(self.ctx.cfg.convection).strip() in ("bmj", "none"))
+
+    def _readbc_due(self) -> bool:
+        ctx = self.ctx
+        bc = ctx.bc
+        if getattr(ctx, "concurrent_parent", False):
+            return False
+        if isinstance(bc, dict):
+            from .boundary import bnd_read_bc as _rbc
+            tboco = float(ctx.tables.get("consts", {}).get("tboco", 10800.0))
+            nboco = int(round(tboco / abs(float(ctx.dt))))
+            return bool(_rbc.readbc_due(ctx, nboco))
+        return getattr(bc, "pending", None) is not None
+
+    def _bucket_reset_due(self) -> bool:
+        from .steps import drv_bucket_reset as _br
+        iv = _br.intervals(self.ctx.cfg)
+        ntsd = int(self.ctx.ntimestep)
+        return any(ntsd % iv[k] == 0 for k in ("nclod", "nrdlw", "nrdsw", "nsrfc", "nprec"))
+
+    def _bmj_special_step(self) -> bool:
+        """A step on which phys-bmj-driver decides on the host something the physics graph key does not carry: the
+        radiation-step reset of HTOP/HBOT/CUPPT, a history step, and the output-window flag of the post kernel
+        (out_reset = 1 on the first NCNVC steps after each history step). Such a step runs eagerly."""
+        cfg = self.ctx.cfg
+        if str(cfg.convection).strip() != "bmj":
+            return False
+        from .physics.driver import phys_bmj_driver as _bmjd
+        ntsd = int(self.ctx.ntimestep)
+        if ntsd % int(cfg.nrads) == 0 or ntsd % int(cfg.nradl) == 0:
+            return True
+        n_out = _bmjd.n_out_steps(cfg)
+        return ntsd % n_out == 0 or bool(_bmjd.out_reset(ntsd, n_out, int(cfg.nprecip)))
+
+    def _ntsd_word_read(self) -> bool:
+        """drv-rdtemp reads the step number from the device word (rdtemp_apply_ptr) this step: the word exists and the
+        fast kernel text is compiled (steps/drv_rdtemp.py, the same test). Only then is it set before an eager physics
+        group: with NAMGPU_FAST_KERNELS=0 or under namgpu.ad (LAUNCH_HOOK set) the kernel that sets it is not in the
+        compiled text (CUDA_ERROR_NOT_FOUND), and drv-rdtemp takes the step number as an argument there."""
+        from . import kernels as _k
+        return (self.ctx.tables.get("step_ntsd_dev") is not None and _k.fast_kernels()
+                and _k.LAUNCH_HOOK is None)
+
+    def _set_step_ntsd(self):
+        import cupy as cp
+        from . import kernels as _k
+        import numpy as _np
+        ctx = self.ctx
+        dev = ctx.tables.get("step_ntsd_dev")
+        if dev is None:
+            dev = cp.zeros((1,), dtype=cp.int32)
+            ctx.tables["step_ntsd_dev"] = dev
+        with ctx.stream:
+            _k.get("drv_rdtemp", "rdtemp_set_int32")((1,), (1,), (dev, _np.int32(ctx.ntimestep)))
+
+    def _run_entries_eager(self, entries, multi, _fit, _spill, halo, name):
+        ctx = self.ctx
+        for _pos, entry in enumerate(entries):
+            uid, key = entry[0], entry[1]
+            if ((uid == "drv-halo-exch" and multi is None)          # one card: no exchange, plan as before
+                    or self.units[uid]["mode"] == "skip" or not self._due(key)
+                    or (uid in CONFIG_GATES and not CONFIG_GATES[uid](ctx.cfg))):
+                if _fit and name == "dyn":
+                    # A dynamics local whose last user is an entry not due this step (the not_first entries on
+                    # the first step) was last used earlier in this step: release it here too. Before, the
+                    # first-step PGFORCE/DHT locals (~2 GiB at 12 km) stayed to the end of the group and set
+                    # the card peak. Every STEP_SCRATCH name is dropped at the group end anyway, so nothing
+                    # crosses a step either way.
+                    self._release_dyn(_pos)
+                continue
+            # optional third element: kwargs (INDX_* tracer ranges, icltend, branch, bucket block, halo row)
+            kw = ({k: (v if k in ("branch", "x") else self._resolve(v)) for k, v in entry[2].items()}
+                  if len(entry) > 2 else {})
+            timing.stamp(ctx, f"{uid}/{key}")      # stage start, for the run receipt
+            if _spill and uid in FILTER_SPILL_UNITS:
+                from .steps import drv_dfi_tdfi_driver as _tdfi  # noqa: PLC0415
+                _tdfi.spill_sums(ctx)
+                self._run_unit(uid, ctx, kw)
+                _tdfi.unspill_sums(ctx)
+            else:
+                self._run_unit(uid, ctx, kw)
+            if halo.HALO_ALL and multi is not None:
+                halo.exchange_all(ctx)
+            if halo.UNIT_HASH:
+                halo.hash_unit(ctx, f"{uid}/{key}" + (f"/{kw['x']}" if "x" in kw else ""))
+            if _fit and uid in _UNIT_SCRATCH:
+                ctx.st.release_scratch(uid)      # that unit's locals back to the pool (state.py)
+            if _fit and name == "phys":
+                if self._phys_lu is None:
+                    self._phys_lu = self._phys_last_use()
+                for _n in self._phys_lu.get(_pos, ()):
+                    ctx.st.fields.pop(_n, None)  # last physics user of this driver-level array is done
+            if _fit and name == "dyn":
+                self._release_dyn(_pos)          # last dynamics user of these locals is done
+
+    def _run_group_graphed(self, cache_attr: str, gkey, entries, multi, _fit, _spill, halo, name):
+        import cupy as cp
+        ctx = self.ctx
+        cache = self.__dict__.get(cache_attr)
+        if cache is None:
+            cache = self.__dict__[cache_attr] = {}
+        rec = cache.get(gkey)
+        if isinstance(rec, tuple) and not self._graphs_still_valid(rec):
+            # the state moved under the captured graphs: drop every graph of both groups and start again
+            self.__dict__["_dyn_graphs"], self.__dict__["_phys_graphs"] = {}, {}
+            cache = self.__dict__[cache_attr]
+            rec = None
+        if rec is None or rec == "fail":
+            # first run of this key (compiles the kernels, allocates the arrays the step keeps), or a key whose
+            # capture failed: eager
+            self._run_entries_eager(entries, multi, _fit, _spill, halo, name)
+            if rec is None:
+                cache[gkey] = "warm"
+            return
+        if rec == "warm":
+            # second run: captured. Arrays a unit allocates inside the capture come from a pool of the graph's own,
+            # kept with it, so no later array of the run is handed an address the replays still write.
+            stream = ctx.stream
+            pool = cp.cuda.MemoryPool()
+            ctx.capturing = True
+            try:
+                with cp.cuda.using_allocator(pool.malloc):
+                    stream.begin_capture()
+                    try:
+                        self._run_entries_eager(entries, multi, _fit, _spill, halo, name)
+                    finally:
+                        g = stream.end_capture()
+                g.upload(stream)
+            except Exception as e:  # noqa: BLE001
+                ctx.capturing = False
+                print(f"woof-nam: {name} step group runs eagerly (CUDA graph capture failed: {type(e).__name__}: "
+                      f"{e})", flush=True)
+                cache[gkey] = "fail"
+                self._run_entries_eager(entries, multi, _fit, _spill, halo, name)
+                return
+            ctx.capturing = False
+            # the host flag the group's units leave behind (dyn-cdwdt-boundary-smooth: CDWDT skipped this step),
+            # the same on every step of this key from the third on
+            cache[gkey] = rec = (g, pool, bool(getattr(ctx, "cdwdt_skip", False)), self._graph_addrs())
+        else:
+            ctx.cdwdt_skip = rec[2]
+        timing.stamp(ctx, f"{name}/graph")
+        rec[0].launch(ctx.stream)
+
     def step(self):
         ctx = self.ctx
         devmem.forecast_start(ctx.stream)          # first step (TDFI or forecast) ends init: lift the init pool cap
@@ -487,46 +673,30 @@ class Driver:
         # while the units in FILTER_SPILL_UNITS run (radiation: the filter-phase high-water mark), and are
         # copied back before the next dyn-sum. Byte copies; drv_dfi_tdfi_driver.spill_sums.
         _spill = _fit and bool(getattr(ctx, "filter_active", False))
+        _use_graphs = self._graphs_enabled(multi, _fit, halo)
         for name, entries in self.groups:
             if name == "phys" and not ctx.physics_on:    # IF(INTEGER_DT>0) (SOLVER_RUN 4929)
                 continue
-            for _pos, entry in enumerate(entries):
-                uid, key = entry[0], entry[1]
-                if ((uid == "drv-halo-exch" and multi is None)          # one card: no exchange, plan as before
-                        or self.units[uid]["mode"] == "skip" or not self._due(key)
-                        or (uid in CONFIG_GATES and not CONFIG_GATES[uid](ctx.cfg))):
-                    if _fit and name == "dyn":
-                        # A dynamics local whose last user is an entry not due this step (the not_first entries on
-                        # the first step) was last used earlier in this step: release it here too. Before, the
-                        # first-step PGFORCE/DHT locals (~2 GiB at 12 km) stayed to the end of the group and set
-                        # the card peak. Every STEP_SCRATCH name is dropped at the group end anyway, so nothing
-                        # crosses a step either way.
-                        self._release_dyn(_pos)
-                    continue
-                # optional third element: kwargs (INDX_* tracer ranges, icltend, branch, bucket block, halo row)
-                kw = ({k: (v if k in ("branch", "x") else self._resolve(v)) for k, v in entry[2].items()}
-                  if len(entry) > 2 else {})
-                timing.stamp(ctx, f"{uid}/{key}")      # stage start, for the run receipt
-                if _spill and uid in FILTER_SPILL_UNITS:
-                    from .steps import drv_dfi_tdfi_driver as _tdfi  # noqa: PLC0415
-                    _tdfi.spill_sums(ctx)
-                    self._run_unit(uid, ctx, kw)
-                    _tdfi.unspill_sums(ctx)
-                else:
-                    self._run_unit(uid, ctx, kw)
-                if halo.HALO_ALL and multi is not None:
-                    halo.exchange_all(ctx)
-                if halo.UNIT_HASH:
-                    halo.hash_unit(ctx, f"{uid}/{key}" + (f"/{kw['x']}" if "x" in kw else ""))
-                if _fit and uid in _UNIT_SCRATCH:
-                    ctx.st.release_scratch(uid)      # that unit's locals back to the pool (state.py)
-                if _fit and name == "phys":
-                    if self._phys_lu is None:
-                        self._phys_lu = self._phys_last_use()
-                    for _n in self._phys_lu.get(_pos, ()):
-                        ctx.st.fields.pop(_n, None)  # last physics user of this driver-level array is done
-                if _fit and name == "dyn":
-                    self._release_dyn(_pos)          # last dynamics user of these locals is done
+            if _use_graphs and name == "dyn" and not self._readbc_due():
+                dkey = (float(ctx.dt), bool(ctx.hdiff_on),
+                        bool(self._due("q_tracer")), bool(self._due("tracers")))
+                self._run_group_graphed("_dyn_graphs", dkey, entries, multi, _fit, _spill, halo, name)
+            elif (_use_graphs and name == "phys" and self._phys_graph_plan() and not self._due("radiation")
+                  and not self._bucket_reset_due() and not self._bmj_special_step()):
+                # io-max-fields (the plan's first entry) counts its calls on the host: eager, the rest captured
+                head = [e for e in entries if e[0] == "io-max-fields"]
+                tail = [e for e in entries if e[0] != "io-max-fields"]
+                if head:
+                    self._run_entries_eager(head, multi, _fit, _spill, halo, name)
+                self._set_step_ntsd()
+                pkey = (float(ctx.dt), bool(self._due("update_water")), bool(self._due("nphs")),
+                        bool(self._due("nprecip")), bool(self._due("cltend_pre")),
+                        bool(self._due("cltend_post")), bool(self._due("cltend_inc")))
+                self._run_group_graphed("_phys_graphs", pkey, tail, multi, _fit, _spill, halo, name)
+            else:
+                if name == "phys" and self._ntsd_word_read():
+                    self._set_step_ntsd()
+                self._run_entries_eager(entries, multi, _fit, _spill, halo, name)
             if name == "dyn" and _fit:
                 ctx.st.release_scratch("dyn")    # dynamics locals back to the pool before physics (state.py)
                 for _k in [k for k in ctx.tables if k.startswith(_TPFX) and not k.startswith(_TKEEP)]:

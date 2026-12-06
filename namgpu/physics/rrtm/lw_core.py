@@ -32,7 +32,7 @@ tautot = taug + tauaer(ngb) is formed in place in taug. Before: 18 such arrays p
 pair, the canonical pair, the reversed rtrnmr pair), 1.56 GB at 333 x 8 columns, 4.7 GB at 954 x 8.
 Every band writes every element of its planes on every call (checked: NAMGPU_LW_FILLCHECK=1 NaN-fills the
 pair before the bands and counts NaN after), so what the pair held before the bands is never read.
-NAMGPU_FAST_KERNELS=1 (experimental, off by default) hands bands 3 and 5, which write g-first already, their
+The fast kernels (on by default from 0.3.2; NAMGPU_FAST_KERNELS=0 is off) hand bands 3 and 5, which write g-first already, their
 planes of the pair as their outputs, so their own zeroed arrays and the copies into the pair are skipped (not
 while namgpu.ad records a step: a recorded step keeps the outputs and copies it records).
 
@@ -188,19 +188,36 @@ def _bands(ctx, sin, sc, wx, taug, fracs, nlay, jc, im):
         put(5, tg, fr)
     # band 6: tables keyed (taumol_in), into its planes
     b06.run(ctx, stream=ctx.stream)
-    # band 7: [ncol, nlay] column-major inputs; rfrate(k, 2, side) as [ncol, nlay, 2]
-    def cl(a):
-        return cp.ascontiguousarray(a.reshape(nlay, ncol).T)
-    inp7 = {k: cl(lay[k]) for k in ("jp", "jt", "jt1", "indself", "indfor", "indminor", "selffac",
-                                     "selffrac", "forfac", "forfrac", "minorfrac", "fac00", "fac01",
-                                     "fac10", "fac11")}
-    inp7.update(colamt_h2o=cl(colamt6[0]), colamt_co2=cl(colamt6[1]), colamt_o3=cl(colamt6[2]),
-                coldry=cl(sin["coldry"]),
-                rfrate_h2oo3=cp.ascontiguousarray(rf[:, 1].reshape(2, nlay, ncol).transpose(2, 1, 0)),
-                laytrop=cp.ascontiguousarray(sc["laytrop"].reshape(ncol)))
-    tg7, fr7 = b07.run(ctx, inp7, nlay)
-    put(7, tg7.transpose(2, 1, 0).reshape(NG[6], nlay, jc, im),
-        fr7.transpose(2, 1, 0).reshape(NG[6], nlay, jc, im))
+    # band 7: with the fast kernels, g-point first straight into the chunk's planes (no transposes, no copies)
+    if direct_planes:
+        tab7, chi7 = b07.tables(ctx)
+        tg7_p, fr7_p = planes(7)
+        k7 = kernels.get(b07.UNIT, "phys_rrtm_lw_taugb07_gfirst")
+        with ctx.stream:
+            k7(((ncol + 127) // 128, nlay, 1), (128, 1, 1), (
+                colamt6[0], colamt6[1], colamt6[2], sin["coldry"],
+                rf[0, 1], rf[1, 1],
+                lay["jp"], lay["jt"], lay["jt1"], lay["indself"], lay["indfor"], lay["indminor"],
+                lay["selffac"], lay["selffrac"], lay["forfac"], lay["forfrac"], lay["minorfrac"],
+                lay["fac00"], lay["fac01"], lay["fac10"], lay["fac11"], sc["laytrop"],
+                chi7, tab7["absa"], tab7["absb"], tab7["selfref"], tab7["forref"],
+                tab7["fracrefa"], tab7["fracrefb"], tab7["ka_mco2"], tab7["kb_mco2"],
+                tg7_p, fr7_p, np.int32(ncol), np.int32(nlay),
+            ))
+    else:
+        # band 7: [ncol, nlay] column-major inputs; rfrate(k, 2, side) as [ncol, nlay, 2]
+        def cl(a):
+            return cp.ascontiguousarray(a.reshape(nlay, ncol).T)
+        inp7 = {k: cl(lay[k]) for k in ("jp", "jt", "jt1", "indself", "indfor", "indminor", "selffac",
+                                         "selffrac", "forfac", "forfrac", "minorfrac", "fac00", "fac01",
+                                         "fac10", "fac11")}
+        inp7.update(colamt_h2o=cl(colamt6[0]), colamt_co2=cl(colamt6[1]), colamt_o3=cl(colamt6[2]),
+                    coldry=cl(sin["coldry"]),
+                    rfrate_h2oo3=cp.ascontiguousarray(rf[:, 1].reshape(2, nlay, ncol).transpose(2, 1, 0)),
+                    laytrop=cp.ascontiguousarray(sc["laytrop"].reshape(ncol)))
+        tg7, fr7 = b07.run(ctx, inp7, nlay)
+        put(7, tg7.transpose(2, 1, 0).reshape(NG[6], nlay, jc, im),
+            fr7.transpose(2, 1, 0).reshape(NG[6], nlay, jc, im))
     # bands 8, 9, 14: input dicts, outputs [140, nlay, ncol] = the pair
     b08.run(ctx, union)
     b09.run(ctx, union)
@@ -291,7 +308,7 @@ def seam(ctx, s, nlay: int, nlp1: int, jc: int, im: int, lhlw0=False, lhlwb=Fals
     t["htrb"] = _scr(ctx, "pt_htrb", (NBANDS, nlay, jc, im))
     from namgpu import kernels
     if kernels.fast_kernels() and kernels.LAUNCH_HOOK is None and not lhlwb:
-        # NAMGPU_FAST_KERNELS=1 (experimental): rtrnmr over (column, band), the released words (lw_rtrnmr_bands);
+        # the fast kernels (the default): rtrnmr over (column, band), the released words (lw_rtrnmr_bands);
         # its band accumulators sit in the chunk's shared g-point workspace past the pair when it has room
         from namgpu.physics.rrtm import lw_rtrnmr_bands as rtb
         npart = rtb.part_floats(nlay, jc, im)

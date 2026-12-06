@@ -96,7 +96,13 @@ def run(ctx):
         tboco, src = _tboco(ctx)
         # Fortran write(0,*) equivalent (module_CONTROL:291), plus the deviation notice.
         print(f"drv-consts: tboco = {tboco} s from {src}", flush=True)
-        if src != "boco.0000":
+        why_none = getattr(ctx, "no_boundary_files", None)
+        if src != "boco.0000" and why_none:
+            # adjoint-test's built-in state has no boundary files by design: say so, not that the Fortran would
+            # stop (a new user read that WARNING in a passing adjoint-test as a failure)
+            print(f"drv-consts: {why_none} has no boundary files; tboco from nam_namelist.nps interval_seconds",
+                  flush=True)
+        elif src != "boco.0000":
             where = Path(ctx.case_dir) if ctx.case_dir is not None else Path.cwd()
             print(f"drv-consts: WARNING no boco.0000 in {where}; the Fortran would stop here. "
                   f"Using nam_namelist.nps interval_seconds.", flush=True)

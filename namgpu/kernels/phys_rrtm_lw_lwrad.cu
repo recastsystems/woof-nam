@@ -95,6 +95,211 @@ __device__ __constant__ float LW_A2[16] = {0.00f, -12.0f, -11.7f, 0.00f, -0.72f,
 // Transfer dispatch (radlw_main_nmmb.f:1020-1054) is NOT here: it is selected by isubclw and iovrlw in
 // the wrapper (rtrn_unit). rtrn and rtrnmr read cldfrc; rtrnmc reads cldfmc.
 // ---------------------------------------------------------------------------------------------
+#ifdef NAMGPU_FAST_KERNELS
+extern "C" __global__ void lwrad_prep(
+    const float* __restrict__ plyr,      // [nlay, JM, IM]
+    const float* __restrict__ plvl,      // [nlp1, JM, IM]
+    const float* __restrict__ tlyr,      // [nlay, JM, IM]
+    const float* __restrict__ tlvl,      // [nlp1, JM, IM]
+    const float* __restrict__ qlyr,      // [nlay, JM, IM]
+    const float* __restrict__ olyr,      // [nlay, JM, IM]
+    const float* __restrict__ gasvmr,    // [NF_VGAS, nlay, JM, IM]
+    const float* __restrict__ clouds,    // [NF_CLDS, nlay, JM, IM]
+    const float* __restrict__ aerosols,  // [NF_AELW, NBDLW, nlay, JM, IM]
+    const float* __restrict__ sfemis,    // [JM, IM]
+    const float* __restrict__ sfgtmp,    // [JM, IM]
+    const int*   __restrict__ icseed,    // [JM, IM]
+    float* __restrict__ pavel, float* __restrict__ tavel, float* __restrict__ delp,
+    float* __restrict__ tz,
+    float* __restrict__ coldry, float* __restrict__ colbrd,
+    float* __restrict__ colamt, float* __restrict__ wx, float* __restrict__ tauaer,
+    float* __restrict__ cldfrc, float* __restrict__ cldin,
+    float* __restrict__ taucld, float* __restrict__ cldfmc,
+    float* __restrict__ secdiff, float* __restrict__ semiss,
+    float* __restrict__ pwvcm, float* __restrict__ stemp,
+    int* __restrict__ ipseed, int* __restrict__ lcf1,
+    int nlay, int nlp1, int jm, int im, int jstart, int jc,
+    int ivflip, int ilwrgas, int ilwcliq, int isubclw, int ipsdlw0)
+{
+    const int col = blockIdx.x * blockDim.x + threadIdx.x;
+    if (col >= im * jc) return;
+    const int i0 = col % im;          // Fortran i-1
+    const int il = col / im;          // local row inside the chunk
+    const int j0 = jstart + il;       // global row j-1
+    const int nlay_ = nlay;
+
+
+    // Constants (lwrad lines ~667-672): tem1 = 100 g, tem2 = 1e-20 * 1e3 * avgd.
+    const float tem1g = 100.0f * LW_CON_G;
+    const float tem2c = 1.0e-20f * 1.0e3f * LW_CON_AVGD;
+
+    // tz(0) (lwrad: tz(0)=tlvl(nlp1) for ivflip 0, tlvl(1) for ivflip 1)
+    tz[IDX3(i0, il, 0, im, jc)] = (ivflip == 0) ? tlvl[IDX3(i0, j0, nlay_, im, jm)]
+                                                : tlvl[IDX3(i0, j0, 0, im, jm)];
+
+    float tem1 = 0.0f, tem2 = 0.0f;
+    // ---- layer and level loop (ivflip branches) ----
+    for (int k0 = 0; k0 < nlay_; ++k0) {
+        // input indices: layer kin, levels for delp and tz
+        const int kin = (ivflip == 0) ? (nlay_ - 1 - k0) : k0;
+        float dlp, tzk;
+        if (ivflip == 0) {
+            // delp(k) = plvl(k1+1) - plvl(k1); tz(k) = tlvl(k1)   (1-based k1 = nlp1 - k)
+            dlp = plvl[IDX3(i0, j0, nlay_ - k0, im, jm)] - plvl[IDX3(i0, j0, nlay_ - k0 - 1, im, jm)];
+            tzk = tlvl[IDX3(i0, j0, nlay_ - k0 - 1, im, jm)];
+        } else {
+            // delp(k) = plvl(k) - plvl(k+1); tz(k) = tlvl(k+1)
+            dlp = plvl[IDX3(i0, j0, k0, im, jm)] - plvl[IDX3(i0, j0, k0 + 1, im, jm)];
+            tzk = tlvl[IDX3(i0, j0, k0 + 1, im, jm)];
+        }
+        const float qv = qlyr[IDX3(i0, j0, kin, im, jm)];
+        const float ov = olyr[IDX3(i0, j0, kin, im, jm)];
+
+        pavel[IDX3(i0, il, k0, im, jc)] = plyr[IDX3(i0, j0, kin, im, jm)];
+        tavel[IDX3(i0, il, k0, im, jc)] = tlyr[IDX3(i0, j0, kin, im, jm)];
+        delp[IDX3(i0, il, k0, im, jc)] = dlp;
+        tz[IDX3(i0, il, k0 + 1, im, jc)] = tzk;
+
+        // absorber amounts (ncep model use: specific humidity, mass mixing ratio ozone)
+        const float h2ovmr = fmaxf(0.0f, qv * LW_AMDW / (1.0f - qv));
+        const float o3vmr = fmaxf(0.0f, ov * LW_AMDO3);
+        // tem0 is the molecular weight of moist air
+        const float tem0 = (1.0f - h2ovmr) * LW_CON_AMD + h2ovmr * LW_CON_AMW;
+        const float cdry = tem2c * dlp / (tem1g * tem0 * (1.0f + h2ovmr));
+        const float temcol = 1.0e-12f * cdry;
+        coldry[IDX3(i0, il, k0, im, jc)] = cdry;
+
+        const float ca0 = fmaxf(0.0f, cdry * h2ovmr);                                       // h2o
+        const float ca1 = fmaxf(temcol, cdry * gasvmr[IDX4(i0, j0, kin, 0, im, jm, nlay_)]); // co2
+        const float ca2 = fmaxf(temcol, cdry * o3vmr);                                       // o3
+        colamt[IDX4(i0, il, k0, 0, im, jc, nlay_)] = ca0;
+        colamt[IDX4(i0, il, k0, 1, im, jc, nlay_)] = ca1;
+        colamt[IDX4(i0, il, k0, 2, im, jc, nlay_)] = ca2;
+
+        float ca3 = 0.0f, ca4 = 0.0f, ca5 = 0.0f, ca6 = 0.0f;
+        if (ilwrgas > 0) {
+            // rare gases: gasvmr fields 2..5 (n2o, ch4, o2, co) and 6..9 (cfc11, cfc12, cfc22, ccl4)
+            ca3 = fmaxf(temcol, cdry * gasvmr[IDX4(i0, j0, kin, 1, im, jm, nlay_)]);        // n2o
+            ca4 = fmaxf(temcol, cdry * gasvmr[IDX4(i0, j0, kin, 2, im, jm, nlay_)]);        // ch4
+            ca5 = fmaxf(0.0f, cdry * gasvmr[IDX4(i0, j0, kin, 3, im, jm, nlay_)]);          // o2
+            ca6 = fmaxf(0.0f, cdry * gasvmr[IDX4(i0, j0, kin, 4, im, jm, nlay_)]);          // co
+            colamt[IDX4(i0, il, k0, 3, im, jc, nlay_)] = ca3;
+            colamt[IDX4(i0, il, k0, 4, im, jc, nlay_)] = ca4;
+            colamt[IDX4(i0, il, k0, 5, im, jc, nlay_)] = ca5;
+            colamt[IDX4(i0, il, k0, 6, im, jc, nlay_)] = ca6;
+            wx[IDX4(i0, il, k0, 0, im, jc, nlay_)] =
+                fmaxf(0.0f, cdry * gasvmr[IDX4(i0, j0, kin, 8, im, jm, nlay_)]);            // ccl4
+            wx[IDX4(i0, il, k0, 1, im, jc, nlay_)] =
+                fmaxf(0.0f, cdry * gasvmr[IDX4(i0, j0, kin, 5, im, jm, nlay_)]);            // cf11
+            wx[IDX4(i0, il, k0, 2, im, jc, nlay_)] =
+                fmaxf(0.0f, cdry * gasvmr[IDX4(i0, j0, kin, 6, im, jm, nlay_)]);            // cf12
+            wx[IDX4(i0, il, k0, 3, im, jc, nlay_)] =
+                fmaxf(0.0f, cdry * gasvmr[IDX4(i0, j0, kin, 7, im, jm, nlay_)]);            // cf22
+        } else {
+            colamt[IDX4(i0, il, k0, 3, im, jc, nlay_)] = 0.0f;
+            colamt[IDX4(i0, il, k0, 4, im, jc, nlay_)] = 0.0f;
+            colamt[IDX4(i0, il, k0, 5, im, jc, nlay_)] = 0.0f;
+            colamt[IDX4(i0, il, k0, 6, im, jc, nlay_)] = 0.0f;
+            for (int m = 0; m < LW_MAXXSEC; ++m) wx[IDX4(i0, il, k0, m, im, jc, nlay_)] = 0.0f;
+        }
+        {
+            float summol = 0.0f;
+            summol = summol + ca1;
+            summol = summol + ca2;
+            summol = summol + ca3;
+            summol = summol + ca4;
+            summol = summol + ca5;
+            summol = summol + ca6;
+            colbrd[IDX3(i0, il, k0, im, jc)] = cdry - summol;
+            tem1 = tem1 + cdry + ca0;
+            tem2 = tem2 + ca0;
+        }
+
+        // aerosol optical properties: tauaer = tau * (1 - ssa), band by band
+        for (int b = 0; b < LW_NBDLW; ++b) {
+            const float tau = aerosols[LW_AERO_IDX(i0, j0, kin, b, 0, im, jm, nlay_)];
+            const float ssa = aerosols[LW_AERO_IDX(i0, j0, kin, b, 1, im, jm, nlay_)];
+            tauaer[IDX4(i0, il, k0, b, im, jc, nlay_)] = tau * (1.0f - ssa);
+        }
+
+        // clouds (Fortran clouds(iplon,k1,n), n = 1..9; NF_CLDS slots by IDX4 with n0 = n-1)
+        if (ilwcliq > 0) {
+            cldfrc[IDX3(i0, il, k0 + 1, im, jc)] = clouds[IDX4(i0, j0, kin, 0, im, jm, nlay_)];
+            cldin[IDX4(i0, il, k0, 0, im, jc, nlay_)] = clouds[IDX4(i0, j0, kin, 1, im, jm, nlay_)]; // clwp
+            cldin[IDX4(i0, il, k0, 1, im, jc, nlay_)] = clouds[IDX4(i0, j0, kin, 2, im, jm, nlay_)]; // relw
+            cldin[IDX4(i0, il, k0, 2, im, jc, nlay_)] = clouds[IDX4(i0, j0, kin, 3, im, jm, nlay_)]; // ciwp
+            cldin[IDX4(i0, il, k0, 3, im, jc, nlay_)] = clouds[IDX4(i0, j0, kin, 4, im, jm, nlay_)]; // reiw
+            cldin[IDX4(i0, il, k0, 4, im, jc, nlay_)] = clouds[IDX4(i0, j0, kin, 5, im, jm, nlay_)]; // cda1
+            cldin[IDX4(i0, il, k0, 5, im, jc, nlay_)] = clouds[IDX4(i0, j0, kin, 6, im, jm, nlay_)]; // cda2
+            cldin[IDX4(i0, il, k0, 6, im, jc, nlay_)] = clouds[IDX4(i0, j0, kin, 7, im, jm, nlay_)]; // cda3
+            cldin[IDX4(i0, il, k0, 7, im, jc, nlay_)] = clouds[IDX4(i0, j0, kin, 8, im, jm, nlay_)]; // cda4
+        } else {
+            cldfrc[IDX3(i0, il, k0 + 1, im, jc)] = clouds[IDX4(i0, j0, kin, 0, im, jm, nlay_)];
+            cldin[IDX4(i0, il, k0, 0, im, jc, nlay_)] = 0.0f;
+            cldin[IDX4(i0, il, k0, 1, im, jc, nlay_)] = 0.0f;
+            cldin[IDX4(i0, il, k0, 2, im, jc, nlay_)] = 0.0f;
+            cldin[IDX4(i0, il, k0, 3, im, jc, nlay_)] = 0.0f;
+            cldin[IDX4(i0, il, k0, 5, im, jc, nlay_)] = 0.0f;
+            cldin[IDX4(i0, il, k0, 6, im, jc, nlay_)] = 0.0f;
+            cldin[IDX4(i0, il, k0, 7, im, jc, nlay_)] = 0.0f;
+            cldin[IDX4(i0, il, k0, 4, im, jc, nlay_)] = clouds[IDX4(i0, j0, kin, 1, im, jm, nlay_)]; // cda1
+        }
+    }
+
+    // padding (lwrad: cldfrc(0) = 1, cldfrc(nlp1) = 0); cldfrc holds Fortran indices 0..nlp1
+    cldfrc[IDX3(i0, il, 0, im, jc)] = 1.0f;
+    cldfrc[IDX3(i0, il, nlp1, im, jc)] = 0.0f;
+
+    const float tem0p = 10.0f * tem2 / (LW_AMDW * tem1 * LW_CON_G);
+    // ivflip 0: pwvcm = tem0 * plvl(nlp1); ivflip 1: pwvcm = tem0 * plvl(1)
+    const float plsfc = (ivflip == 0) ? plvl[IDX3(i0, j0, nlay_, im, jm)] : plvl[IDX3(i0, j0, 0, im, jm)];
+    const float pwv = tem0p * plsfc;
+    pwvcm[IDX2(i0, il, im)] = pwv;
+
+    // diffusivity angle per band (band j = 1, 4, 10 fixed at 1.66; others 1.50..1.80 vs pwv)
+    for (int b0 = 0; b0 < LW_NBDLW; ++b0) {
+        const int j1 = b0 + 1;
+        if (j1 == 1 || j1 == 4 || j1 == 10) {
+            secdiff[IDX3(i0, il, b0, im, jc)] = 1.66f;
+        } else {
+            const float tem1d = 1.80f, tem2d = 1.50f;
+            secdiff[IDX3(i0, il, b0, im, jc)] =
+                fminf(tem1d, fmaxf(tem2d, LW_A0[b0] + LW_A1[b0] * expf(LW_A2[b0] * pwv)));
+        }
+    }
+
+    // cloud flag: any layer with cldfrc > eps (the seam calls cldprop only when lcf1)
+    int lcf = 0;
+    for (int k = 1; k <= nlay_; ++k) {
+        if (cldfrc[IDX3(i0, il, k, im, jc)] > LW_EPS) { lcf = 1; break; }
+    }
+    lcf1[IDX2(i0, il, im)] = lcf;
+    if (lcf == 0) {
+        // lwrad: cldprop not called, cldfmc = 0 and taucld = 0 (radlw_main_nmmb.f:942-944)
+        for (int b = 0; b < LW_NBDLW; ++b)
+            for (int k = 0; k < nlay_; ++k)
+                taucld[IDX4(i0, il, k, b, im, jc, nlay_)] = 0.0f;
+        if (isubclw > 0)
+            for (int g = 0; g < LW_NGPTLW; ++g)
+                for (int k = 0; k < nlay_; ++k)
+                    cldfmc[IDX4(i0, il, k, g, im, jc, nlay_)] = 0.0f;
+    }
+
+    // surface emissivity per band and surface temperature
+    const float sfe = sfemis[IDX2(i0, j0, im)];
+    for (int b0 = 0; b0 < LW_NBDLW; ++b0) {
+        // semiss0 = 1.0 for every band (radlw_main_nmmb.f data statement)
+        semiss[IDX3(i0, il, b0, im, jc)] = (sfe > LW_EPS && sfe <= 1.0f) ? sfe : 1.0f;
+    }
+    stemp[IDX2(i0, il, im)] = sfgtmp[IDX2(i0, j0, im)];
+
+    // permutation seeds (isubclw 1: ipsdlw0 + iplon; 2: icseed; 0: not used, set 0)
+    int seed = 0;
+    if (isubclw == 1) seed = ipsdlw0 + (i0 + 1);
+    else if (isubclw == 2) seed = icseed[IDX2(i0, j0, im)];
+    ipseed[IDX2(i0, il, im)] = seed;
+}
+#else  // NAMGPU_FAST_KERNELS
 extern "C" __global__ void lwrad_prep(
     const float* __restrict__ plyr,      // [nlay, JM, IM]
     const float* __restrict__ plvl,      // [nlp1, JM, IM]
@@ -301,6 +506,7 @@ extern "C" __global__ void lwrad_prep(
     else if (isubclw == 2) seed = icseed[IDX2(i0, j0, im)];
     ipseed[IDX2(i0, il, im)] = seed;
 }
+#endif  // NAMGPU_FAST_KERNELS
 
 // ---------------------------------------------------------------------------------------------
 // lwrad_post: lwrad statements after the scheme calls, for one column.

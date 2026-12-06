@@ -1,6 +1,6 @@
 """Launch geometry for the regional ADV1 and ADV2 boundary strips.
 
-Experimental, off by default: with ``NAMGPU_FAST_KERNELS=1`` the three boundary kernels are launched over the
+With the fast kernels (on by default from 0.3.2; ``NAMGPU_FAST_KERNELS=0`` runs the rectangle) the three boundary kernels are launched over the
 boundary strips only (``lnsad + 2`` cells wide on each side) instead of the whole (i, j, l) rectangle. Each thread
 still does one point's work with the kernel's own predicates, so the result is the same; at 954 x 835 x 60 with
 lnsad = 7 a launch issues 1,920,000 threads where the rectangle issues 48,384,000. Unset (the default), every

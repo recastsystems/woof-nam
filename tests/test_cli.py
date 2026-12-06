@@ -156,12 +156,12 @@ def test_static_soil_set():
     old = {k: os.environ.pop(k, None) for k in keys}
     try:
         with tempfile.TemporaryDirectory() as td:
-            full = Path(td) / "WPS_GEOG"
+            full = Path(td).resolve() / "WPS_GEOG"   # resolved, as geog_roots resolves a linked folder
             for rel in ("topo_gmted2010_30s", "soilgrids/texture_top", "soiltemp_era5_1deg", "soiltype_top_30s",
                         "soiltemp_1deg"):
                 (full / rel).mkdir(parents=True)
                 (full / rel / "index").write_text("type=categorical\n")
-            part = Path(td) / "nam-geog"
+            part = Path(td).resolve() / "nam-geog"
             part.mkdir()
             (part / "topo_gmted2010_30s").symlink_to(full / "topo_gmted2010_30s")
             os.environ["NAMGPU_GEOG"] = str(part)

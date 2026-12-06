@@ -72,6 +72,11 @@ def _scope(ctx):
 
 
 def stamp(ctx, label: str) -> None:
+    # Not while the driver captures a step group into a CUDA graph (ctx.capturing): a stamp captured there would be
+    # replayed into the one slot it took, and a new device block allocated there would belong to the graph. The
+    # driver stamps "<group>/graph" once before each replay instead (driver.Driver._run_group_graphed).
+    if getattr(ctx, "capturing", False):
+        return
     rec = _rec(ctx)
     slot = rec["pending"]
     rec["labels"].append(str(label))

@@ -217,11 +217,15 @@ def _flag(ctx, name: str, default: bool) -> bool:
 
 
 def _prep_chunk(inp: dict, ch: dict, ndayp, idxday, cstart: int, nc: int, nlay: int, nlp1: int,
-                jm: int, im: int, solcon: float, stream=None):
+                jm: int, im: int, solcon: float, stream=None, pm_buf: dict = None):
     """swrad_prep and swrad_zero_cld for one chunk. inp: full-domain inputs by kernel name."""
     import cupy as cp
 
-    k = kernels.get(UNIT, "swrad_prep")
+    use_pm = pm_buf is not None
+    k = kernels.get(UNIT, "swrad_prep_pm" if use_pm else "swrad_prep")
+    tauae = pm_buf["tauae"] if use_pm else ch["tauae"]
+    ssaae = pm_buf["ssaae"] if use_pm else ch["ssaae"]
+    asyae = pm_buf["asyae"] if use_pm else ch["asyae"]
     scope = stream if stream is not None else contextlib.nullcontext()
     grid = ((nc + 127) // 128, 1, 1)
     with scope:
@@ -234,13 +238,14 @@ def _prep_chunk(inp: dict, ch: dict, ndayp, idxday, cstart: int, nc: int, nlay: 
             np.int32(IPSDSW0), np.float32(solcon),
             ch["pavel"], ch["tavel"], ch["delp"], ch["coldry"], ch["colmol"], ch["h2ovmr"], ch["o3vmr"],
             ch["temcol"], ch["colamt"], ch["cfrac"], ch["cliqp"], ch["reliq"], ch["cicep"], ch["reice"],
-            ch["cdat1"], ch["cdat2"], ch["cdat3"], ch["cdat4"], ch["tauae"], ch["ssaae"], ch["asyae"],
+            ch["cdat1"], ch["cdat2"], ch["cdat3"], ch["cdat4"], tauae, ssaae, asyae,
             ch["zcf0"], ch["zcf1"], ch["cosz1"], ch["sntz1"], ch["ssolar"], ch["albbm"], ch["albdf"],
             ch["ipseed"]))
-        kz = kernels.get(UNIT, "swrad_zero_cld")
-        kz(grid, (128, 1, 1), (
-            ch["zcf1"], ndayp, np.int32(cstart), np.int32(nc), np.int32(nlay),
-            ch["cldfrc"], ch["cldfmc"], ch["taucw"], ch["ssacw"], ch["asycw"]))
+        if not use_pm:
+            kz = kernels.get(UNIT, "swrad_zero_cld")
+            kz(grid, (128, 1, 1), (
+                ch["zcf1"], ndayp, np.int32(cstart), np.int32(nc), np.int32(nlay),
+                ch["cldfrc"], ch["cldfmc"], ch["taucw"], ch["ssacw"], ch["asycw"]))
 
 
 def _post_chunk(ch: dict, out: dict, ndayp, idxday, cstart: int, nc: int, nlay: int, nlp1: int,
@@ -360,10 +365,22 @@ def run(ctx, has_htrswb: bool = False, nc: int = NC_DEFAULT):
         full = None
         from namgpu.physics.rrtm import rrtm_chunk  # noqa: PLC0415
         ws = rrtm_chunk.workspace(ctx) if _fit else None
-        # NAMGPU_FAST_KERNELS=1 (experimental): the non-fit scratch is allocated at the first chunk's real size
+        # With the fast kernels (the default): the non-fit scratch is allocated at the first chunk's real size
         # (none at all on a call with no day column), not first at nc and then again at ncur. The same fresh
         # zeros reach every chunk either way; the default keeps the eager allocation.
+        fast_reuse = (not _fit) and kernels.fast_kernels() and kernels.LAUNCH_HOOK is None
         sc = None if (_fit or kernels.fast_kernels()) else chunk_scratch(cp, nc, nlay, nlp1)
+        if fast_reuse:
+            cache_key = "swrad:fast_full_sc"
+            cached = tabs.get(cache_key)
+            if cached is None or cached[0] != (ncap, nlay, nlp1):
+                # Allocate ONCE per chunk capacity; skip cldfmc (unused when ISUBCSW==0).
+                f_e = lambda *s: cp.zeros((ncap,) + s, dtype=cp.float32)  # noqa: E731
+                i_e = lambda *s: cp.zeros((ncap,) + s, dtype=cp.int32)    # noqa: E731
+                full_sc = _scratch_items(f_e, i_e, nlay, nlp1)
+                full_sc["cldfmc"] = cp.empty((1, 1, 1), dtype=cp.float32)
+                tabs[cache_key] = ((ncap, nlay, nlp1), full_sc)
+            full_sc = tabs[cache_key][1]
         for cstart in range(0, nday, nc):
             ncur = min(nc, nday - cstart)
             ncur = -(-ncur // 8) * 8
@@ -379,10 +396,14 @@ def run(ctx, has_htrswb: bool = False, nc: int = NC_DEFAULT):
                 sc = {k: v[:ncur] for k, v in full.items()}
                 for v in sc.values():
                     v.fill(0)
+            elif fast_reuse:
+                sc = {k: (v if k == "cldfmc" else v[:ncur]) for k, v in full_sc.items()}
             elif not _fit and (sc is None or ncur != nc):
                 sc = chunk_scratch(cp, ncur, nlay, nlp1)
+            from namgpu.physics.rrtm import sw_seam as _sws  # noqa: PLC0415
+            _pm_buf = _sws._pm_bufs(ctx, nlay, ncur) if _sws._use_pm_fast() else None
             _prep_chunk(inp, sc, ndayp, idxday, cstart, ncur, nlay, nlp1, jm, im, solcon,
-                        stream=ctx.stream)
+                        stream=ctx.stream, pm_buf=_pm_buf)
             _seam(ctx, sc, cstart, ncur)
             _post_chunk(sc, out, ndayp, idxday, cstart, ncur, nlay, nlp1, jm, im, heatfac,
                         lhsw0, lhswb, lflxprf, lfdncmp, stream=ctx.stream)

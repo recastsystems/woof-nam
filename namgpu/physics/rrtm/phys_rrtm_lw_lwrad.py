@@ -260,7 +260,8 @@ def run(ctx):
     nlp1 = nlay + 1                # LMP
     jm = int(g.jm)
     im = int(g.im)
-    if jm > JC_DEFAULT:
+    jc_lim = 320 if (kernels.fast_kernels() and kernels.LAUNCH_HOOK is None) else JC_DEFAULT
+    if jm > jc_lim:
         raise RuntimeError(f"phys-rrtm-lw-lwrad: {jm} rows > JC_DEFAULT {JC_DEFAULT}; call through rrtm_call")
     if ISUBCLW > 0 or IOVRLW <= 0:
         raise NotImplementedError("phys-rrtm-lw-lwrad: only the NAM route (isubclw 0, iovrlw 1, rtrnmr) is glued")

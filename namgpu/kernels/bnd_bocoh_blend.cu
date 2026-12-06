@@ -189,3 +189,227 @@ extern "C" __global__ void bnd_bocoh_blend_pint_edges(
             pint[IDX3(i0, j0, l - 1, im, jm)] + (dsg2[l - 1] * pdc + pdsg1[l - 1]);
     }
 }
+#ifdef NAMGPU_FAST_KERNELS
+// Fast path: all 4 boundary strips S, N, W, E are pairwise disjoint.
+// 1) bnd_bocoh_blend_3d_all: parallelizes T, Q, CW across ALL 4 sides AND all LM levels (blockIdx.z = l0).
+// 2) bnd_bocoh_blend_pd_pint_all: blends PD and register-carried PINT across all 4 sides in one launch.
+// 3) bnd_bocoh_blend_corners_fast: parallelizes the 4 corners across all LM levels.
+// 4) bnd_bocoh_blend_pint_edges_fast: launches ONLY on outer 2 rows/cols with register-carried PINT.
+// The released expressions in the released order. The weight wh(k) is written as the one fused multiply-add the
+// compiler makes of bocoh_wh in the strip kernel: left to the compiler in these kernels it was rounded twice in
+// bnd_bocoh_blend_3d_all (T, Q and CW 1-2 ULP apart in about 600 boundary cells per level). Written out, every word
+// equals the released kernels' (tests/test_boundary_blend_fused_gpu.py, and the identity runs in README "Speed and memory").
+__device__ __forceinline__ float bocoh_wh_fma(int k, int lnsh) {
+    return __fmaf_rn(-(0.9f / (float)(lnsh - 1)), (float)(k - 1), 1.0f);
+}
+extern "C" __global__ void bnd_bocoh_blend_3d_all(
+    const int im, const int jm, const int lm, const int lnsh, const int sn_mask,
+    const float* __restrict__ s_t, const float* __restrict__ s_q, const float* __restrict__ s_cw,
+    const float* __restrict__ n_t, const float* __restrict__ n_q, const float* __restrict__ n_cw,
+    const float* __restrict__ w_t, const float* __restrict__ w_q, const float* __restrict__ w_cw,
+    const float* __restrict__ e_t, const float* __restrict__ e_q, const float* __restrict__ e_cw,
+    float* __restrict__ t, float* __restrict__ q, float* __restrict__ cw,
+    const int JOFF, const int JMG)
+{
+    const int l0 = blockIdx.z;
+    if (l0 >= lm) return;
+    const int yb = blockIdx.y;
+    const int side = yb / lnsh;
+    const int jb = (yb % lnsh) + 1;
+    if (side == 0 && !(sn_mask & 1)) return;
+    if (side == 1 && !(sn_mask & 2)) return;
+
+    const int sn = (side == 0 || side == 1);
+    const int nb = sn ? im : jm;
+    const int bb = blockIdx.x * blockDim.x + threadIdx.x + 1;
+    if (bb > nb) return;
+
+    int i1, j1, k;
+    bool ok;
+    if (side == 0) {
+        j1 = jb; i1 = bb; k = jb;
+        ok = (i1 >= jb) && (i1 <= im - jb + 1);
+    } else if (side == 1) {
+        j1 = jb + jm - lnsh; i1 = bb; k = lnsh + 1 - jb;
+        ok = (i1 >= 1 - jb + lnsh) && (i1 <= im + jb - lnsh);
+    } else if (side == 2) {
+        i1 = jb; j1 = bb; k = jb;
+        ok = (j1 + JOFF >= 1 + jb) && (j1 + JOFF <= JMG - jb);
+    } else {
+        i1 = im - lnsh + jb; j1 = bb; k = lnsh + 1 - jb;
+        ok = (j1 + JOFF >= 2 + lnsh - jb) && (j1 + JOFF <= JMG - lnsh - 1 + jb);
+    }
+    if (!ok) return;
+
+    const int i0 = i1 - 1, j0 = j1 - 1;
+    const float w  = bocoh_wh_fma(k, lnsh);
+    const float wc = __fsub_rn(1.0f, w);
+    const size_t c3 = IDX3(i0, j0, l0, im, jm);
+
+    size_t bi;
+    if (sn) {
+        bi = (size_t)l0 * (size_t)lnsh * (size_t)im + (size_t)(jb - 1) * (size_t)im + (size_t)i0;
+    } else {
+        bi = (size_t)l0 * (size_t)jm * (size_t)lnsh + (size_t)j0 * (size_t)lnsh + (size_t)(jb - 1);
+    }
+    const float* bt = (side == 0) ? s_t : (side == 1) ? n_t : (side == 2) ? w_t : e_t;
+    const float* bq = (side == 0) ? s_q : (side == 1) ? n_q : (side == 2) ? w_q : e_q;
+    const float* bc = (side == 0) ? s_cw : (side == 1) ? n_cw : (side == 2) ? w_cw : e_cw;
+
+    t[c3]  = bt[bi] * w + t[c3]  * wc;
+    q[c3]  = bq[bi] * w + q[c3]  * wc;
+    cw[c3] = bc[bi] * w + cw[c3] * wc;
+}
+
+extern "C" __global__ void bnd_bocoh_blend_pd_pint_all(
+    const int im, const int jm, const int lm, const int lnsh, const int sn_mask,
+    const float pt,
+    const float* __restrict__ dsg2,
+    const float* __restrict__ pdsg1,
+    const float* __restrict__ s_pd, const float* __restrict__ n_pd,
+    const float* __restrict__ w_pd, const float* __restrict__ e_pd,
+    float* __restrict__ pd,
+    float* __restrict__ pint,
+    const int JOFF, const int JMG)
+{
+    __shared__ float s_dsg2[64];
+    __shared__ float s_pdsg1[64];
+    if (threadIdx.x < lm && lm <= 64) {
+        s_dsg2[threadIdx.x] = dsg2[threadIdx.x];
+        s_pdsg1[threadIdx.x] = pdsg1[threadIdx.x];
+    }
+    __syncthreads();
+
+    const int yb = blockIdx.y;
+    const int side = yb / lnsh;
+    const int jb = (yb % lnsh) + 1;
+    if (side == 0 && !(sn_mask & 1)) return;
+    if (side == 1 && !(sn_mask & 2)) return;
+
+    const int sn = (side == 0 || side == 1);
+    const int nb = sn ? im : jm;
+    const int bb = blockIdx.x * blockDim.x + threadIdx.x + 1;
+    if (bb > nb) return;
+
+    int i1, j1, k;
+    bool ok;
+    if (side == 0) {
+        j1 = jb; i1 = bb; k = jb;
+        ok = (i1 >= jb) && (i1 <= im - jb + 1);
+    } else if (side == 1) {
+        j1 = jb + jm - lnsh; i1 = bb; k = lnsh + 1 - jb;
+        ok = (i1 >= 1 - jb + lnsh) && (i1 <= im + jb - lnsh);
+    } else if (side == 2) {
+        i1 = jb; j1 = bb; k = jb;
+        ok = (j1 + JOFF >= 1 + jb) && (j1 + JOFF <= JMG - jb);
+    } else {
+        i1 = im - lnsh + jb; j1 = bb; k = lnsh + 1 - jb;
+        ok = (j1 + JOFF >= 2 + lnsh - jb) && (j1 + JOFF <= JMG - lnsh - 1 + jb);
+    }
+    if (!ok) return;
+
+    const int i0 = i1 - 1, j0 = j1 - 1;
+    const float w  = bocoh_wh_fma(k, lnsh);
+    const float wc = __fsub_rn(1.0f, w);
+    const size_t cell = IDX2(i0, j0, im);
+    const size_t stride = (size_t)im * (size_t)jm;
+    const size_t bi2 = sn ? ((size_t)(jb - 1) * (size_t)im + (size_t)i0)
+                          : ((size_t)j0 * (size_t)lnsh + (size_t)(jb - 1));
+    const float* bpd = (side == 0) ? s_pd : (side == 1) ? n_pd : (side == 2) ? w_pd : e_pd;
+
+    const float pdc = bpd[bi2] * w + pd[cell] * wc;
+    pd[cell] = pdc;
+
+    float pl = pt;
+    pint[cell] = pt;
+    for (int l = 1; l <= lm; ++l) {
+        const size_t idx = cell + (size_t)l * stride;
+        const float d2 = (lm <= 64) ? s_dsg2[l - 1] : dsg2[l - 1];
+        const float p1 = (lm <= 64) ? s_pdsg1[l - 1] : pdsg1[l - 1];
+        pl = (pl + (d2 * pdc + p1)) * w + pint[idx] * wc;
+        pint[idx] = pl;
+    }
+}
+
+extern "C" __global__ void bnd_bocoh_blend_corners_fast(
+    const int im, const int jm, const int lm,
+    float* __restrict__ pd,
+    float* __restrict__ t,
+    float* __restrict__ q,
+    float* __restrict__ cw,
+    const int SN_MASK)
+{
+    const int c = threadIdx.x;
+    const int l0 = blockIdx.z;
+    if (c > 3 || l0 >= lm) return;
+    if (!(SN_MASK & ((c & 2) ? 2 : 1))) return;
+    const int x0 = ((c & 1) ? (im - 1) : 2) - 1;
+    const int y0 = ((c & 2) ? (jm - 1) : 2) - 1;
+
+    if (l0 == 0) {
+        const float s = ((pd[IDX2(x0, y0 - 1, im)] + pd[IDX2(x0 - 1, y0, im)])
+                         + pd[IDX2(x0 + 1, y0, im)]) + pd[IDX2(x0, y0 + 1, im)];
+        pd[IDX2(x0, y0, im)] = s * 0.25f;
+    }
+    const size_t base = (size_t)l0 * (size_t)jm * (size_t)im;
+    const size_t c_idx = base + (size_t)y0 * (size_t)im + (size_t)x0;
+    const size_t s_idx = c_idx - (size_t)im;
+    const size_t n_idx = c_idx + (size_t)im;
+    t[c_idx]  = (((t[s_idx]  + t[c_idx - 1])  + t[c_idx + 1])  + t[n_idx])  * 0.25f;
+    q[c_idx]  = (((q[s_idx]  + q[c_idx - 1])  + q[c_idx + 1])  + q[n_idx])  * 0.25f;
+    cw[c_idx] = (((cw[s_idx] + cw[c_idx - 1]) + cw[c_idx + 1]) + cw[n_idx]) * 0.25f;
+}
+
+extern "C" __global__ void bnd_bocoh_blend_pint_edges_fast(
+    const int im, const int jm, const int lm, const float pt,
+    const float* __restrict__ dsg2,
+    const float* __restrict__ pdsg1,
+    const float* __restrict__ pd,
+    float* __restrict__ pint,
+    const int JOFF, const int JMG)
+{
+    __shared__ float s_dsg2[64];
+    __shared__ float s_pdsg1[64];
+    if (threadIdx.x < lm && lm <= 64) {
+        s_dsg2[threadIdx.x] = dsg2[threadIdx.x];
+        s_pdsg1[threadIdx.x] = pdsg1[threadIdx.x];
+    }
+    __syncthreads();
+
+    const int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    const int n_sn = 4 * im;
+    const int jm_in = (jm > 4) ? (jm - 4) : 0;
+    const int total = n_sn + 4 * jm_in;
+    if (tid >= total) return;
+
+    int i0, j0;
+    if (tid < 2 * im) {
+        j0 = tid / im;
+        i0 = tid - j0 * im;
+    } else if (tid < n_sn) {
+        const int r = tid - 2 * im;
+        const int dr = r / im;
+        j0 = jm - 2 + dr;
+        i0 = r - dr * im;
+    } else {
+        const int r = tid - n_sn;
+        const int c4 = r & 3;
+        j0 = 2 + (r >> 2);
+        i0 = (c4 < 2) ? c4 : (im - 2 + (c4 - 2));
+    }
+    const int jg = j0 + JOFF;
+    if (!(jg < 2 || jg >= JMG - 2 || i0 < 2 || i0 >= im - 2)) return;
+
+    const size_t stride = (size_t)im * (size_t)jm;
+    const size_t cell = IDX2(i0, j0, im);
+    const float pdc = pd[cell];
+    float pl = pt;
+    pint[cell] = pt;
+    for (int l = 1; l <= lm; ++l) {
+        const float d2 = (lm <= 64) ? s_dsg2[l - 1] : dsg2[l - 1];
+        const float p1 = (lm <= 64) ? s_pdsg1[l - 1] : pdsg1[l - 1];
+        pl = pl + (d2 * pdc + p1);
+        pint[cell + (size_t)l * stride] = pl;
+    }
+}
+#endif  // NAMGPU_FAST_KERNELS

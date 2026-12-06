@@ -1,6 +1,8 @@
-"""NAMGPU_FAST_KERNELS (experimental, off by default), CPU only: unset or anything but "1" is the default path.
+"""NAMGPU_FAST_KERNELS, CPU only: on by default from 0.3.2 (the paths that write the released words); exactly "0"
+(surrounding spaces ignored) runs the released kernels, the proof mode.
 
-What it prevents: the experimental kernels turning on by default, or for a value meant to turn them off."""
+What it prevents: the proof mode turning off for a value meant to select it, or the fast paths turning off for a value
+that does not ask for the released kernels."""
 from __future__ import annotations
 
 import pytest
@@ -8,7 +10,8 @@ import pytest
 from namgpu import kernels
 
 
-@pytest.mark.parametrize("value, on", [(None, False), ("1", True), ("0", False), ("", False), ("true", False)])
+@pytest.mark.parametrize("value, on", [(None, True), ("1", True), ("0", False), (" 0 ", False), ("", True),
+                                       ("true", True)])
 def test_fast_kernels_switch(monkeypatch, value, on):
     if value is None:
         monkeypatch.delenv("NAMGPU_FAST_KERNELS", raising=False)

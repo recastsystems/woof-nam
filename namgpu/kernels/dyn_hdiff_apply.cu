@@ -209,3 +209,118 @@ extern "C" __global__ void dyn_hdiff_apply_update(
         v[n] = v[n] + vdif[n];
     }
 }
+#ifdef NAMGPU_FAST_KERNELS
+// Fast Pass 1: compute hkfx/hkfy ONCE (4x fewer def3d/fmlx/fmly reads) and hky/hkx ONCE
+// (2x fewer def3d reads), and store updated values t_c + tdif directly into out buffers so
+// Pass 2 only copies (eliminating 6 full 3D HBM reads = 1.15 GB/step on 12 km).
+extern "C" __global__ void dyn_hdiff_apply_diff_fast(
+    const int lm, const int im, const int jm, const float facdif,
+    const float* __restrict__ fmlx, const float* __restrict__ fmly,
+    const float* __restrict__ t, const float* __restrict__ q,
+    const float* __restrict__ cw, const float* __restrict__ q2,
+    const float* __restrict__ u, const float* __restrict__ v,
+    const float* __restrict__ def3d,
+    const float* __restrict__ hdacx, const float* __restrict__ hdacy,
+    const float* __restrict__ hdacvx, const float* __restrict__ hdacvy,
+    float* __restrict__ t_new, float* __restrict__ q_new,
+    float* __restrict__ cw_new, float* __restrict__ q2_new,
+    float* __restrict__ u_new, float* __restrict__ v_new)
+{
+    POINT_IJL
+    if (l0 >= lm || i0 >= im || j0 >= jm) return;
+    const size_t plane = (size_t)im * (size_t)jm;
+    const size_t loff = (size_t)l0 * plane;
+    const size_t h = (size_t)j0 * (size_t)im + (size_t)i0;
+    const size_t n = loff + h;
+
+    if (i0 >= 1 && i0 <= im - 2 && j0 >= 1 && j0 <= jm - 2) {
+        const float d_c = def3d[n];
+        const float d_xm = def3d[n - 1];
+        const float d_xp = def3d[n + 1];
+        const float d_ym = def3d[n - im];
+        const float d_yp = def3d[n + im];
+
+        const float hkfx_p = (d_c + d_xp) * fmlx[n + 1];
+        const float hkfx_0 = (d_xm + d_c) * fmlx[n];
+        const float hkfy_p = (d_c + d_yp) * fmly[n + im];
+        const float hkfy_0 = (d_ym + d_c) * fmly[n];
+
+        const float hx = hdacx[h];
+        const float hy = hdacy[h];
+
+        #define HD_SCALAR(arr, fac, out) do {                                   \
+            const float c = arr[n];                                             \
+            const float dx = (arr[n + 1] - c) * hkfx_p - (c - arr[n - 1]) * hkfx_0; \
+            const float dy = (arr[n + im] - c) * hkfy_p - (c - arr[n - im]) * hkfy_0; \
+            out[n] = c + (fac) * (dx * hx + dy * hy);                           \
+        } while (0)
+
+        {
+            const float c = t[n];
+            const float dx = (t[n + 1] - c) * hkfx_p - (c - t[n - 1]) * hkfx_0;
+            const float dy = (t[n + im] - c) * hkfy_p - (c - t[n - im]) * hkfy_0;
+            t_new[n] = c + (dx * hx + dy * hy);
+        }
+        HD_SCALAR(q, facdif, q_new);
+        HD_SCALAR(cw, facdif, cw_new);
+        {
+            const float c = q2[n];
+            const float dx = (q2[n + 1] - c) * hkfx_p - (c - q2[n - 1]) * hkfx_0;
+            const float dy = (q2[n + im] - c) * hkfy_p - (c - q2[n - im]) * hkfy_0;
+            q2_new[n] = c + (dx * hx + dy * hy);
+        }
+        #undef HD_SCALAR
+
+        if (i0 <= im - 3 && j0 <= jm - 3) {
+            // ux(a+1,b): hky(a+1,b+1) = d(a+1,b)+d(a+1,b+1)
+            // ux(a,b):   hky(a,b+1)   = d(a,b)+d(a,b+1)
+            // uy(a,b+1): hkx(a+1,b+1) = d(a,b+1)+d(a+1,b+1)
+            // uy(a,b):   hkx(a+1,b)   = d(a,b)+d(a+1,b)
+            const float d_xpyp = def3d[n + im + 1];
+            const float hky_p = d_xp + d_xpyp;
+            const float hky_0 = d_c + d_yp;
+            const float hkx_p = d_yp + d_xpyp;
+            const float hkx_0 = d_c + d_xp;
+            const float hvx = hdacvx[h];
+            const float hvy = hdacvy[h];
+
+            {
+                const float c = u[n];
+                const float dx = (u[n + 1] - c) * hky_p - (c - u[n - 1]) * hky_0;
+                const float dy = (u[n + im] - c) * hkx_p - (c - u[n - im]) * hkx_0;
+                u_new[n] = c + (dx * hvx + dy * hvy);
+            }
+            {
+                const float c = v[n];
+                const float dx = (v[n + 1] - c) * hky_p - (c - v[n - 1]) * hky_0;
+                const float dy = (v[n + im] - c) * hkx_p - (c - v[n - im]) * hkx_0;
+                v_new[n] = c + (dx * hvx + dy * hvy);
+            }
+        }
+    }
+}
+
+extern "C" __global__ void dyn_hdiff_apply_copy_fast(
+    const int lm, const int im, const int jm,
+    float* __restrict__ t, float* __restrict__ q,
+    float* __restrict__ cw, float* __restrict__ q2,
+    float* __restrict__ u, float* __restrict__ v,
+    const float* __restrict__ t_new, const float* __restrict__ q_new,
+    const float* __restrict__ cw_new, const float* __restrict__ q2_new,
+    const float* __restrict__ u_new, const float* __restrict__ v_new)
+{
+    POINT_IJL
+    if (l0 >= lm || i0 >= im || j0 >= jm) return;
+    if (i0 >= 1 && i0 <= im - 2 && j0 >= 1 && j0 <= jm - 2) {
+        const size_t n = IDX3(i0, j0, l0, im, jm);
+        t[n]  = t_new[n];
+        q[n]  = q_new[n];
+        cw[n] = cw_new[n];
+        q2[n] = q2_new[n];
+        if (i0 <= im - 3 && j0 <= jm - 3) {
+            u[n] = u_new[n];
+            v[n] = v_new[n];
+        }
+    }
+}
+#endif  // NAMGPU_FAST_KERNELS

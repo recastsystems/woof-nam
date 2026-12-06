@@ -1,6 +1,6 @@
-"""dyn-vsound's 60-level kernel (vsound_col60, experimental, NAMGPU_FAST_KERNELS=1).
+"""dyn-vsound's 60-level kernel (vsound_col60, NAMGPU_FAST_KERNELS: on by default from 0.3.2).
 
-- without a card: the switch is off by default, takes vsound_col60 only at LM = 60 with no recorded launch, and
+- without a card: the switch is on by default (NAMGPU_FAST_KERNELS=0 is off), takes vsound_col60 only at LM = 60 with no recorded launch, and
   the kernel file ships with its NMMB notice;
 - on a card (WOOF_NAM_GPU_TESTS=1): vsound_col60 writes the same bits as vsound_col in DWDT, T, W, W_TOT and
   PINT, regional (each boundary strip on and off) and global, with a forward and a backward step.
@@ -24,10 +24,10 @@ from namgpu import kernels  # noqa: E402
 from namgpu.dynamics import dyn_vsound  # noqa: E402
 
 
-def test_switch_is_off_by_default(monkeypatch):
+def test_switch_is_on_by_default(monkeypatch):
     monkeypatch.delenv("NAMGPU_FAST_KERNELS", raising=False)
     monkeypatch.setattr(kernels, "LAUNCH_HOOK", None)
-    assert not dyn_vsound.use_fast_kernel(60)
+    assert dyn_vsound.use_fast_kernel(60)
     monkeypatch.setenv("NAMGPU_FAST_KERNELS", "0")
     assert not dyn_vsound.use_fast_kernel(60)
 

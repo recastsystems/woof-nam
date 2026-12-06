@@ -1,3 +1,495 @@
+#ifdef NAMGPU_FAST_MATH
+// rrtm_lw_rtrnmr_bands.cu, binary32 variant (NAMGPU_FAST_MATH=1, experimental, off by default):
+// SPDX-License-Identifier: Apache-2.0 AND BSD-3-Clause
+// RRTMG radiation: Copyright (c) 2002-2020, Atmospheric and Environmental Research, Inc. (AER).
+// BSD-3-Clause; see NOTICE. NCEP's modifications (NMMB RRTM package, NAM nam.v4.2.11) are US
+// Government work (NOAA/NCEP/EMC). The WOOF-NAM port of this file is Apache-2.0.
+//
+#include "nmmb_common.cuh"
+
+#define LW_NBANDS 16
+#define LW_NGPT   140
+#define LW_NTBL   10000
+#define LW_MAXL   64
+
+__constant__ int RB_NS[LW_NBANDS] = {0, 10, 22, 38, 52, 68, 76, 88, 96, 108, 114, 122, 130, 134, 136, 138};
+__constant__ int RB_NG[LW_NBANDS] = {10, 12, 16, 14, 16, 8, 12, 8, 12, 6, 8, 8, 4, 2, 2, 2};
+
+#define LAY(l0)    (l0)
+#define IFC(m)     (m)
+#define CFX(m)     (m)
+#define PKX(ib, s) ((size_t)(s) * LW_NBANDS + (ib))
+
+// fac_buf layout: [12, nlay + 2, N]
+// 0..5: facclr1d, faccld1d, facclr2d, faccld2d, faccmb1d, faccmb2d
+// 6..11: facclr1u, faccld1u, facclr2u, faccld2u, faccmb1u, faccmb2u
+#define FAC_AT(fidx, k, N, nlp2, col) (((size_t)(fidx) * (size_t)(nlp2) + (size_t)(k)) * (N) + (col))
+
+__device__ __forceinline__ void lw_analytic_trans(float od, float& trn, float& atr, float& fac)
+{
+    if (od <= 0.06f) {
+        atr = od - 0.5f * od * od;
+        trn = 1.0f - atr;
+        fac = 0.166667f * od;
+    } else if (od >= 87.0f) {
+        trn = 1.0e-20f;
+        atr = 1.0f - trn;
+        fac = 1.0f;
+    } else {
+        trn = __expf(-od);
+        atr = 1.0f - trn;
+        fac = 1.0f - 2.0f * (__fdividef(1.0f, od) - __fdividef(trn, atr));
+    }
+}
+
+extern "C" __global__ void rrtm_lw_overlap_prep(
+    const int im, const int jm, const int nlay,
+    const float* __restrict__ cldfrc,
+    unsigned char* __restrict__ col_flags,
+    unsigned long long* __restrict__ lstd_masks,
+    unsigned long long* __restrict__ lstu_masks,
+    float* __restrict__ fac_buf)
+{
+    const size_t N = (size_t)jm * (size_t)im;
+    const size_t col = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (col >= N) return;
+
+    const float eps = 1.0e-6f;
+    const float f_zero = 0.0f;
+    const float f_one = 1.0f;
+    const int nlp1 = nlay + 1;
+    const int nlp2 = nlay + 2;
+
+    float cf[LW_MAXL + 3];
+    int cloudy = 0;
+    int serial = 0;
+    for (int m = 0; m <= nlp1; ++m) {
+        const float v = cldfrc[(size_t)CFX(m) * N + col];
+        cf[m] = v;
+        if (m >= 1 && m <= nlay && v >= eps) {
+            cloudy = 1;
+            if (!(v > eps)) serial = 1;
+        }
+    }
+    col_flags[col] = (unsigned char)((cloudy ? 1 : 0) | (serial ? 2 : 0));
+    if (!cloudy) {
+        lstd_masks[col] = 0ULL;
+        lstu_masks[col] = 0ULL;
+        return;
+    }
+
+    // Upward overlap factors
+    float faccld1u[LW_MAXL + 3], faccld2u[LW_MAXL + 3], facclr1u[LW_MAXL + 3];
+    float facclr2u[LW_MAXL + 3], faccmb1u[LW_MAXL + 3], faccmb2u[LW_MAXL + 3];
+    for (int k = 0; k <= nlp1; ++k) {
+        faccld1u[k] = f_zero; faccld2u[k] = f_zero; facclr1u[k] = f_zero;
+        facclr2u[k] = f_zero; faccmb1u[k] = f_zero; faccmb2u[k] = f_zero;
+    }
+    unsigned long long u_mask = (cf[1] > eps) ? 1ULL : 0ULL;
+    float rat1 = f_zero, rat2 = f_zero;
+    for (int k = 1; k <= nlay - 1; ++k) {
+        if (cf[k + 1] > eps && cf[k] <= eps) u_mask |= (1ULL << k);
+        if (cf[k] > eps) {
+            const int lstuk = (int)((u_mask >> (k - 1)) & 1ULL);
+            if (cf[k + 1] >= cf[k]) {
+                if (lstuk) {
+                    if (cf[k] < f_one) facclr2u[k + 1] = (cf[k + 1] - cf[k]) / (f_one - cf[k]);
+                    facclr2u[k] = f_zero;
+                    faccld2u[k] = f_zero;
+                } else {
+                    float fmax = fmaxf(cf[k], cf[k - 1]);
+                    if (cf[k + 1] > fmax) {
+                        facclr1u[k + 1] = rat2;
+                        facclr2u[k + 1] = (cf[k + 1] - fmax) / (f_one - fmax);
+                    } else if (cf[k + 1] < fmax) {
+                        facclr1u[k + 1] = (cf[k + 1] - cf[k]) / (cf[k - 1] - cf[k]);
+                    } else {
+                        facclr1u[k + 1] = rat2;
+                    }
+                }
+                if (facclr1u[k + 1] > f_zero || facclr2u[k + 1] > f_zero) { rat1 = f_one; rat2 = f_zero; }
+                else { rat1 = f_zero; rat2 = f_zero; }
+            } else {
+                if (lstuk) {
+                    faccld2u[k + 1] = (cf[k] - cf[k + 1]) / cf[k];
+                    facclr2u[k] = f_zero;
+                    faccld2u[k] = f_zero;
+                } else {
+                    float fmin = fminf(cf[k], cf[k - 1]);
+                    if (cf[k + 1] <= fmin) {
+                        faccld1u[k + 1] = rat1;
+                        faccld2u[k + 1] = (fmin - cf[k + 1]) / fmin;
+                    } else {
+                        faccld1u[k + 1] = (cf[k] - cf[k + 1]) / (cf[k] - fmin);
+                    }
+                }
+                if (faccld1u[k + 1] > f_zero || faccld2u[k + 1] > f_zero) { rat1 = f_zero; rat2 = f_one; }
+                else { rat1 = f_zero; rat2 = f_zero; }
+            }
+            faccmb1u[k + 1] = facclr1u[k + 1] * faccld2u[k] * cf[k - 1];
+            faccmb2u[k + 1] = faccld1u[k + 1] * facclr2u[k] * (f_one - cf[k - 1]);
+        }
+    }
+    lstu_masks[col] = u_mask;
+    for (int k = 0; k <= nlp1; ++k) {
+        fac_buf[FAC_AT(6,  k, N, nlp2, col)] = facclr1u[k];
+        fac_buf[FAC_AT(7,  k, N, nlp2, col)] = faccld1u[k];
+        fac_buf[FAC_AT(8,  k, N, nlp2, col)] = facclr2u[k];
+        fac_buf[FAC_AT(9,  k, N, nlp2, col)] = faccld2u[k];
+        fac_buf[FAC_AT(10, k, N, nlp2, col)] = faccmb1u[k];
+        fac_buf[FAC_AT(11, k, N, nlp2, col)] = faccmb2u[k];
+    }
+
+    // Downward overlap factors (reuse same 6 local arrays)
+    for (int k = 0; k <= nlay; ++k) {
+        faccld1u[k] = f_zero; faccld2u[k] = f_zero; facclr1u[k] = f_zero;
+        facclr2u[k] = f_zero; faccmb1u[k] = f_zero; faccmb2u[k] = f_zero;
+    }
+    unsigned long long d_mask = (cf[nlay] > eps) ? (1ULL << (nlay - 1)) : 0ULL;
+    rat1 = f_zero; rat2 = f_zero;
+    for (int k = nlay; k >= 2; --k) {
+        if (cf[k - 1] > eps && cf[k] <= eps) d_mask |= (1ULL << (k - 2));
+        if (cf[k] > eps) {
+            const int lstdk = (int)((d_mask >> (k - 1)) & 1ULL);
+            if (cf[k - 1] >= cf[k]) {
+                if (lstdk) {
+                    if (cf[k] < f_one) facclr2u[k - 1] = (cf[k - 1] - cf[k]) / (f_one - cf[k]);
+                    facclr2u[k] = f_zero;
+                    faccld2u[k] = f_zero;
+                } else {
+                    float fmax = fmaxf(cf[k], cf[k + 1]);
+                    if (cf[k - 1] > fmax) {
+                        facclr1u[k - 1] = rat2;
+                        facclr2u[k - 1] = (cf[k - 1] - fmax) / (f_one - fmax);
+                    } else if (cf[k - 1] < fmax) {
+                        facclr1u[k - 1] = (cf[k - 1] - cf[k]) / (cf[k + 1] - cf[k]);
+                    } else {
+                        facclr1u[k - 1] = rat2;
+                    }
+                }
+                if (facclr1u[k - 1] > f_zero || facclr2u[k - 1] > f_zero) { rat1 = f_one; rat2 = f_zero; }
+                else { rat1 = f_zero; rat2 = f_zero; }
+            } else {
+                if (lstdk) {
+                    faccld2u[k - 1] = (cf[k] - cf[k - 1]) / cf[k];
+                    facclr2u[k] = f_zero;
+                    faccld2u[k] = f_zero;
+                } else {
+                    float fmin = fminf(cf[k], cf[k + 1]);
+                    if (cf[k - 1] <= fmin) {
+                        faccld1u[k - 1] = rat1;
+                        faccld2u[k - 1] = (fmin - cf[k - 1]) / fmin;
+                    } else {
+                        faccld1u[k - 1] = (cf[k] - cf[k - 1]) / (cf[k] - fmin);
+                    }
+                }
+                if (faccld1u[k - 1] > f_zero || faccld2u[k - 1] > f_zero) { rat1 = f_zero; rat2 = f_one; }
+                else { rat1 = f_zero; rat2 = f_zero; }
+            }
+            faccmb1u[k - 1] = facclr1u[k - 1] * faccld2u[k] * cf[k + 1];
+            faccmb2u[k - 1] = faccld1u[k - 1] * facclr2u[k] * (f_one - cf[k + 1]);
+        }
+    }
+    lstd_masks[col] = d_mask;
+    for (int k = 0; k <= nlay; ++k) {
+        fac_buf[FAC_AT(0, k, N, nlp2, col)] = facclr1u[k];
+        fac_buf[FAC_AT(1, k, N, nlp2, col)] = faccld1u[k];
+        fac_buf[FAC_AT(2, k, N, nlp2, col)] = facclr2u[k];
+        fac_buf[FAC_AT(3, k, N, nlp2, col)] = faccld2u[k];
+        fac_buf[FAC_AT(4, k, N, nlp2, col)] = faccmb1u[k];
+        fac_buf[FAC_AT(5, k, N, nlp2, col)] = faccmb2u[k];
+    }
+}
+
+struct RbCarry {
+    float radtotd, radclrd, totradd, clrradd, rad, radtotu, radclru, totradu, clrradu;
+};
+
+__device__ __forceinline__ void rb_band_clear(
+    const int ib, const size_t N, const size_t col, const int nlay,
+    const float* __restrict__ semiss, const float* __restrict__ tautot,
+    const float* __restrict__ pklay, const float* __restrict__ pklev,
+    const float* __restrict__ fracs, const float* __restrict__ secdif,
+    float* __restrict__ part)
+{
+    const int nlp1 = nlay + 1;
+    float clrurad[LW_MAXL + 2], clrdrad[LW_MAXL + 2];
+    float gassrcu[LW_MAXL + 2], trngas[LW_MAXL + 2];
+    for (int k = 0; k <= nlay; ++k) { clrurad[k] = 0.0f; clrdrad[k] = 0.0f; }
+
+    const float semi = semiss[(size_t)ib * N + col];
+    const float reflct = 1.0f - semi;
+    const float sdif = secdif[(size_t)ib * N + col];
+    const float pk0 = pklay[PKX(ib, IFC(0)) * N + col];
+
+    for (int ig = RB_NS[ib]; ig < RB_NS[ib] + RB_NG[ib]; ++ig) {
+        float radclrd = 0.0f;
+        const size_t ig_base = (size_t)ig * (size_t)nlay;
+        float pk_up = __ldg(&pklev[PKX(ib, IFC(nlay)) * N + col]);
+        for (int k = nlay; k >= 1; --k) {
+            const size_t idx_kl = (ig_base + (size_t)LAY(k - 1)) * N + col;
+            const float odepth = fmaxf(0.0f, sdif * __ldg(&tautot[idx_kl]));
+            float trng, atrgas, gasfac;
+            lw_analytic_trans(odepth, trng, atrgas, gasfac);
+            const float plfrac = __ldg(&fracs[idx_kl]);
+            const float blay   = __ldg(&pklay[PKX(ib, IFC(k)) * N + col]);
+            const float pk_dn  = __ldg(&pklev[PKX(ib, IFC(k - 1)) * N + col]);
+            const float dplnku = pk_up - blay;
+            const float dplnkd = pk_dn - blay;
+            pk_up = pk_dn;
+            const float gassrcd = (plfrac * (blay + dplnkd * gasfac)) * atrgas;
+            gassrcu[k] = (plfrac * (blay + dplnku * gasfac)) * atrgas;
+            trngas[k] = trng;
+            radclrd = radclrd * trng + gassrcd;
+            clrdrad[k - 1] += radclrd;
+        }
+        float radclru = semi * fracs[(ig_base + (size_t)LAY(0)) * N + col] * pk0 + reflct * radclrd;
+        clrurad[0] += radclru;
+        for (int k = 1; k <= nlay; ++k) {
+            radclru = radclru * trngas[k] + gassrcu[k];
+            clrurad[k] += radclru;
+        }
+    }
+
+    for (int k = 0; k <= nlay; ++k) {
+        const float u = clrurad[k];
+        const float d = clrdrad[k];
+        part[((size_t)(ib * 4 + 0) * nlp1 + k) * N + col] = u;
+        part[((size_t)(ib * 4 + 1) * nlp1 + k) * N + col] = d;
+        part[((size_t)(ib * 4 + 2) * nlp1 + k) * N + col] = u;
+        part[((size_t)(ib * 4 + 3) * nlp1 + k) * N + col] = d;
+    }
+}
+
+__device__ __forceinline__ void rb_band_cloudy(
+    const int ib, const size_t N, const size_t col, const int nlay,
+    const float* __restrict__ semiss, const float* __restrict__ cldfrc,
+    const float* __restrict__ taucld, const float* __restrict__ tautot,
+    const float* __restrict__ pklay, const float* __restrict__ pklev,
+    const float* __restrict__ fracs, const float* __restrict__ secdif,
+    const unsigned long long lstd_mask, const unsigned long long lstu_mask,
+    const float* __restrict__ fac_buf, RbCarry& c, float* __restrict__ part)
+{
+    const float eps = 1.0e-6f;
+    const int nlp1 = nlay + 1;
+    const int nlp2 = nlay + 2;
+
+    float toturad[LW_MAXL + 2], totdrad[LW_MAXL + 2], clrurad[LW_MAXL + 2], clrdrad[LW_MAXL + 2];
+    float totsrcu[LW_MAXL + 2], trntot[LW_MAXL + 2], gassrcu[LW_MAXL + 2], trngas[LW_MAXL + 2];
+
+    float radtotd = c.radtotd, radclrd = c.radclrd, totradd = c.totradd, clrradd = c.clrradd, rad = c.rad;
+    float radtotu = c.radtotu, radclru = c.radclru, totradu = c.totradu, clrradu = c.clrradu;
+
+    for (int k = 0; k <= nlay; ++k) {
+        toturad[k] = 0.0f; totdrad[k] = 0.0f; clrurad[k] = 0.0f; clrdrad[k] = 0.0f;
+    }
+    const float semi = semiss[(size_t)ib * N + col];
+    const float reflct = 1.0f - semi;
+    const float sdif = secdif[(size_t)ib * N + col];
+    const float pk0 = pklay[PKX(ib, IFC(0)) * N + col];
+
+    for (int ig = RB_NS[ib]; ig < RB_NS[ib] + RB_NG[ib]; ++ig) {
+        radtotd = 0.0f;
+        radclrd = 0.0f;
+        const size_t ig_base = (size_t)ig * (size_t)nlay;
+        float pk_up = __ldg(&pklev[PKX(ib, IFC(nlay)) * N + col]);
+
+        for (int k = nlay; k >= 1; --k) {
+            const size_t idx_kl = (ig_base + (size_t)LAY(k - 1)) * N + col;
+            const float odepth = fmaxf(0.0f, sdif * __ldg(&tautot[idx_kl]));
+            float trng, atrgas, gasfac;
+            lw_analytic_trans(odepth, trng, atrgas, gasfac);
+            const float plfrac = __ldg(&fracs[idx_kl]);
+            const float blay   = __ldg(&pklay[PKX(ib, IFC(k)) * N + col]);
+            const float pk_dn  = __ldg(&pklev[PKX(ib, IFC(k - 1)) * N + col]);
+            const float dplnku = pk_up - blay;
+            const float dplnkd = pk_dn - blay;
+            pk_up = pk_dn;
+            const float gassrcd = (plfrac * (blay + dplnkd * gasfac)) * atrgas;
+            gassrcu[k] = (plfrac * (blay + dplnku * gasfac)) * atrgas;
+            trngas[k] = trng;
+            const float clfr = cldfrc[(size_t)CFX(k) * N + col];
+
+            if ((lstd_mask >> (k - 1)) & 1ULL) {
+                totradd = clfr * radtotd;
+                clrradd = radtotd - totradd;
+                rad = 0.0f;
+            }
+            if (clfr >= eps) {
+                const float odcld = sdif * taucld[((size_t)ib * (size_t)nlay + (size_t)LAY(k - 1)) * N + col];
+                const float odtot = odepth + odcld;
+                float trnt, atrtot, totfac;
+                lw_analytic_trans(odtot, trnt, atrtot, totfac);
+                const float totsrcd = (plfrac * (blay + dplnkd * totfac)) * atrtot;
+                totsrcu[k] = (plfrac * (blay + dplnku * totfac)) * atrtot;
+                trntot[k] = trnt;
+                totradd = totradd * trnt + clfr * totsrcd;
+                clrradd = clrradd * trng + (1.0f - clfr) * gassrcd;
+                radtotd = totradd + clrradd;
+                totdrad[k - 1] += radtotd;
+                radclrd = radclrd * trng + gassrcd;
+                clrdrad[k - 1] += radclrd;
+                const float f_clr1d = fac_buf[FAC_AT(0, k - 1, N, nlp2, col)];
+                const float f_cld1d = fac_buf[FAC_AT(1, k - 1, N, nlp2, col)];
+                const float f_clr2d = fac_buf[FAC_AT(2, k - 1, N, nlp2, col)];
+                const float f_cld2d = fac_buf[FAC_AT(3, k - 1, N, nlp2, col)];
+                const float f_cmb1d = fac_buf[FAC_AT(4, k - 1, N, nlp2, col)];
+                const float f_cmb2d = fac_buf[FAC_AT(5, k - 1, N, nlp2, col)];
+                const float radmod = rad * (f_clr1d * trng + f_cld1d * trnt)
+                                   - f_cmb1d * gassrcd + f_cmb2d * totsrcd;
+                rad = -radmod + f_clr2d * (clrradd + radmod) - f_cld2d * (totradd - radmod);
+                totradd += rad;
+                clrradd -= rad;
+            } else {
+                radtotd = radtotd * trng + gassrcd;
+                totdrad[k - 1] += radtotd;
+                radclrd = radclrd * trng + gassrcd;
+                clrdrad[k - 1] += radclrd;
+            }
+        }
+
+        const float rad0 = semi * fracs[(ig_base + (size_t)LAY(0)) * N + col] * pk0;
+        radtotu = rad0 + reflct * radtotd;
+        toturad[0] += radtotu;
+        radclru = rad0 + reflct * radclrd;
+        clrurad[0] += radclru;
+
+        for (int k = 1; k <= nlay; ++k) {
+            const float clfr = cldfrc[(size_t)CFX(k) * N + col];
+            const float trng = trngas[k];
+            const float gasu = gassrcu[k];
+            if ((lstu_mask >> (k - 1)) & 1ULL) {
+                totradu = clfr * radtotu;
+                clrradu = radtotu - totradu;
+                rad = 0.0f;
+            }
+            if (clfr >= eps) {
+                const float trnt = trntot[k];
+                const float totu = totsrcu[k];
+                totradu = totradu * trnt + clfr * totu;
+                clrradu = clrradu * trng + (1.0f - clfr) * gasu;
+                radtotu = totradu + clrradu;
+                toturad[k] += radtotu;
+                radclru = radclru * trng + gasu;
+                clrurad[k] += radclru;
+                const float f_clr1u = fac_buf[FAC_AT(6,  k + 1, N, nlp2, col)];
+                const float f_cld1u = fac_buf[FAC_AT(7,  k + 1, N, nlp2, col)];
+                const float f_clr2u = fac_buf[FAC_AT(8,  k + 1, N, nlp2, col)];
+                const float f_cld2u = fac_buf[FAC_AT(9,  k + 1, N, nlp2, col)];
+                const float f_cmb1u = fac_buf[FAC_AT(10, k + 1, N, nlp2, col)];
+                const float f_cmb2u = fac_buf[FAC_AT(11, k + 1, N, nlp2, col)];
+                const float radmod = rad * (f_clr1u * trng + f_cld1u * trnt)
+                                   - f_cmb1u * gasu + f_cmb2u * totu;
+                rad = -radmod + f_clr2u * (clrradu + radmod) - f_cld2u * (totradu - radmod);
+                totradu += rad;
+                clrradu -= rad;
+            } else {
+                radtotu = radtotu * trng + gasu;
+                toturad[k] += radtotu;
+                radclru = radclru * trng + gasu;
+                clrurad[k] += radclru;
+            }
+        }
+    }
+
+    c.radtotd = radtotd; c.radclrd = radclrd; c.totradd = totradd; c.clrradd = clrradd; c.rad = rad;
+    c.radtotu = radtotu; c.radclru = radclru; c.totradu = totradu; c.clrradu = clrradu;
+
+    for (int k = 0; k <= nlay; ++k) {
+        part[((size_t)(ib * 4 + 0) * nlp1 + k) * N + col] = toturad[k];
+        part[((size_t)(ib * 4 + 1) * nlp1 + k) * N + col] = totdrad[k];
+        part[((size_t)(ib * 4 + 2) * nlp1 + k) * N + col] = clrurad[k];
+        part[((size_t)(ib * 4 + 3) * nlp1 + k) * N + col] = clrdrad[k];
+    }
+}
+
+extern "C" __global__ void __launch_bounds__(128, 2) rrtm_lw_rtrnmr_bands_sf_fast(
+    const int im, const int jm, const int nlay,
+    const float* __restrict__ semiss,
+    const float* __restrict__ cldfrc,
+    const float* __restrict__ taucld,
+    const float* __restrict__ tautot,
+    const float* __restrict__ pklay,
+    const float* __restrict__ pklev,
+    const float* __restrict__ fracs,
+    const float* __restrict__ secdif,
+    const unsigned char* __restrict__ col_flags,
+    const unsigned long long* __restrict__ lstd_masks,
+    const unsigned long long* __restrict__ lstu_masks,
+    const float* __restrict__ fac_buf,
+    float* __restrict__ part)
+{
+    const size_t N = (size_t)jm * (size_t)im;
+    const size_t col = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    const int ib = blockIdx.y;
+    if (ib >= LW_NBANDS) return;
+    const bool valid = (col < N);
+    const unsigned char flg = valid ? col_flags[col] : (unsigned char)0;
+    const int all_clear = __all_sync(0xffffffffu, !(flg & 1));
+    if (!valid) return;
+    if (all_clear) {
+        rb_band_clear(ib, N, col, nlay, semiss, tautot, pklay, pklev, fracs, secdif, part);
+        return;
+    }
+    const int serial = (flg & 2) ? 1 : 0;
+    if (serial && ib != 0) return;
+
+    const unsigned long long dm = lstd_masks[col];
+    const unsigned long long um = lstu_masks[col];
+    RbCarry c = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    const int b0 = serial ? 0 : ib;
+    const int b1 = serial ? LW_NBANDS : ib + 1;
+    for (int b = b0; b < b1; ++b) {
+        rb_band_cloudy(b, N, col, nlay, semiss, cldfrc, taucld, tautot, pklay, pklev,
+                       fracs, secdif, dm, um, fac_buf, c, part);
+    }
+}
+
+// Register-streamed sum kernel: ZERO local memory stack (was 1584 B).
+extern "C" __global__ void rrtm_lw_rtrnmr_sum_sf(
+    const int im, const int jm, const int nlay, const int lhlw0,
+    const float heatfac, const float fluxfac,
+    const float* __restrict__ delp,
+    const float* __restrict__ part,
+    float* __restrict__ totuflux, float* __restrict__ totdflux, float* __restrict__ htr,
+    float* __restrict__ totuclfl, float* __restrict__ totdclfl, float* __restrict__ htrcl)
+{
+    const size_t N = (size_t)jm * (size_t)im;
+    const size_t col = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (col >= N) return;
+    const int nlp1 = nlay + 1;
+    const float flxfac = 0.5f * fluxfac;
+
+    float prev_fnet = 0.0f, prev_fnetc = 0.0f;
+    for (int k = 0; k <= nlay; ++k) {
+        float tuf = 0.0f, tdf = 0.0f, tuc = 0.0f, tdc = 0.0f;
+        #pragma unroll 4
+        for (int ib = 0; ib < LW_NBANDS; ++ib) {
+            tuf += part[((size_t)(ib * 4 + 0) * nlp1 + k) * N + col];
+            tdf += part[((size_t)(ib * 4 + 1) * nlp1 + k) * N + col];
+            tuc += part[((size_t)(ib * 4 + 2) * nlp1 + k) * N + col];
+            tdc += part[((size_t)(ib * 4 + 3) * nlp1 + k) * N + col];
+        }
+        tuf *= flxfac; tdf *= flxfac; tuc *= flxfac; tdc *= flxfac;
+        totuflux[(size_t)IFC(k) * N + col] = tuf;
+        totdflux[(size_t)IFC(k) * N + col] = tdf;
+        totuclfl[(size_t)IFC(k) * N + col] = tuc;
+        totdclfl[(size_t)IFC(k) * N + col] = tdc;
+        const float fnet = tuf - tdf;
+        const float fnetc = tuc - tdc;
+        if (k >= 1) {
+            const float rfdelp = heatfac / delp[(size_t)LAY(k - 1) * N + col];
+            htr[(size_t)LAY(k - 1) * N + col] = (prev_fnet - fnet) * rfdelp;
+            if (lhlw0) {
+                htrcl[(size_t)LAY(k - 1) * N + col] = (prev_fnetc - fnetc) * rfdelp;
+            }
+        }
+        prev_fnet = fnet;
+        prev_fnetc = fnetc;
+    }
+}
+
+#else  // NAMGPU_FAST_MATH
 // rrtm_lw_rtrnmr_bands.cu -- rtrnmr (surface-first slot map) split over (column, band): experimental, off by default.
 // SPDX-License-Identifier: Apache-2.0 AND BSD-3-Clause
 // RRTMG radiation: Copyright (c) 2002-2020, Atmospheric and Environmental Research, Inc. (AER).
@@ -433,3 +925,4 @@ extern "C" __global__ void rrtm_lw_rtrnmr_sum_sf(
         }
     }
 }
+#endif  // NAMGPU_FAST_MATH

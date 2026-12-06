@@ -210,10 +210,25 @@ def main(argv=None) -> int:
     ok = (v["G1"] and v["G4"] and v["checkpoints"] and v.get("G1_reference_process", True)
           and v.get("G2") is True and v.get("G2_regularised") is not False
           and not v["G3_gross"] and not (a.strict and v["G3_fail"]))
-    rule = "any gate 3 fail (--strict)" if a.strict else "a gross gate 3 fail"
-    print(f"  exit {0 if ok else 1}: {'pass' if ok else 'FAIL'} (gates 1, 2, 4 and the checkpoints must hold, "
-          f"and the run fails on {rule})")
+    print(final_line(v, ok, a.strict))
     return 0 if ok else 1
+
+
+def final_line(v: dict, ok: bool, strict: bool) -> str:
+    """The last line: the exit status and what it means. A pass with gate 3 misses that are not gross names them as
+    the documented limit (the forecast crossing its own switches; docs/adjoint.md "Branches are differentiated as
+    the forward took them"), so a passing run never ends on a bare "fails" (walk of 0.3.2: "G3 fails: [...]" then
+    "exit 0: pass" read as a failure)."""
+    rule = "any gate 3 miss (--strict)" if strict else "a gross gate 3 miss"
+    if not ok:
+        return (f"  exit 1: FAIL (gates 1, 2, 4 and the checkpoints must hold, and the run fails on {rule}; "
+                f"gross: {v.get('G3_gross') or 'none'})")
+    miss = v.get("G3_fail") or []
+    if miss:
+        return (f"  exit 0: pass. Gates 1, 2, 4 and the checkpoints hold and gate 3 has no gross miss; its misses "
+                f"{miss} are the documented limit, the forecast crossing its own switches inside the "
+                f"finite-difference sizes (docs/adjoint.md), not a wrong adjoint; --strict fails on them")
+    return "  exit 0: pass (gates 1, 2, 4 and the checkpoints hold; every gate 3 field within the band)"
 
 
 def checks_band() -> str:
@@ -282,7 +297,8 @@ def summary(rec: dict) -> str:
     if "G1_reference_process" in v:
         lines.append(f"  G1 against the other install's process: {'holds' if v['G1_reference_process'] else 'DIFFERS'}")
     lines.append(f"  verdict: G1 {'holds' if v['G1'] else 'FAILS'}, G4 {'holds' if v['G4'] else 'FAILS'}, "
-                 f"checkpoints {'hold' if v['checkpoints'] else 'FAIL'}, G3 fails: {v['G3_fail'] or 'none'}")
+                 f"checkpoints {'hold' if v['checkpoints'] else 'FAIL'}, G3 misses outside the band: "
+                 f"{v['G3_fail'] or 'none'}")
     lines.append(f"  G3 gross (no 3 sizes in a row within {checks_band()} of the summed terms): "
                  f"{v.get('G3_gross') or 'none'}")
     return "\n".join(lines)

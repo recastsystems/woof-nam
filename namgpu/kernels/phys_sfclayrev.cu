@@ -33,6 +33,8 @@ typedef float real;
 // with old UST.  Outputs remain FP32 model state;
 // gpuwm.verify.npref.np_sfclay is the float64 transcription mirror.
 
+#ifdef NAMGPU_FAST_MATH
+#else  // NAMGPU_FAST_MATH
 __device__ __forceinline__ double sf_f2d(real x)
 {
     // Bit-decoded float->double widening.  The f32->f64 cvt this compile
@@ -46,6 +48,7 @@ __device__ __forceinline__ double sf_f2d(real x)
     }
     return (double)x;                     // normal / inf / nan
 }
+#endif  // NAMGPU_FAST_MATH
 
 __device__ __forceinline__ real sf_log_zratio(real num, real z0)
 {
@@ -75,9 +78,14 @@ __device__ __forceinline__ real sf_log_zratio(real num, real z0)
     // into a defined huge-but-finite contrast (gz1 ~ 90) whose drag and
     // exchange coefficients go to zero smoothly.  Documented divergence:
     // defined behaviour where WRF is undefined.
+#ifdef NAMGPU_FAST_MATH
+    float zf = (z0 > 1.17549435e-38f) ? z0 : 1.17549435e-38f;
+    return logf(num) - logf(zf);
+#else  // NAMGPU_FAST_MATH
     double zd = sf_f2d(z0);
     if (!(zd > 0.0)) zd = 1.1754943508222875e-38;   // FLT_MIN
     return (real)(log((double)num) - log(zd));
+#endif  // NAMGPU_FAST_MATH
 }
 
 __device__ __forceinline__ real sf_psim_classic_full(real z)

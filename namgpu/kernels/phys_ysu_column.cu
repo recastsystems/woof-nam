@@ -533,6 +533,18 @@ void ysu_column(const real *u, const real *v, const real *theta,
                     // itself is non-finite (w/ust3 overflowing FP32, or
                     // ust3 == 0 exactly), this produces the defined
                     // algebraic value instead -- never bit-exact to a bug.
+#ifdef NAMGPU_FAST_MATH
+                    float u3 = us * us * us;
+                    float w = wstar3 + wstar3_2;
+                    if (u3 > 0.0f) {
+                        float r_wu = w / u3;
+                        prfac2 = (15.9f * r_wu) / (1.0f + 4.0f * karman * r_wu);
+                        if (!isfinite(prfac2))
+                            prfac2 = (w > 0.0f) ? (15.9f / (4.0f * karman)) : 0.0f;
+                    } else {
+                        prfac2 = (w > 0.0f) ? (15.9f / (4.0f * karman)) : 0.0f;
+                    }
+#else  // NAMGPU_FAST_MATH
                     double u3 = (double)us * (double)us * (double)us;
                     double w = (double)wstar3 + (double)wstar3_2;
                     if (u3 > 0.0)
@@ -543,6 +555,7 @@ void ysu_column(const real *u, const real *v, const real *theta,
                         prfac2 = w > 0.0
                                ? (real)(15.9 / (4.0 * (double)karman))
                                : 0.0f;
+#endif  // NAMGPU_FAST_MATH
                 }
                 real zz = ysu_max(zq[k + 1] - sfcfrac * hpbl, 0.0f);
                 prnumfac = -3.0f * zz * zz / (hpbl * hpbl);

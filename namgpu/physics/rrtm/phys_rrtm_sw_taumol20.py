@@ -182,6 +182,15 @@ def run_chunk(ctx, ch: dict, cstart: int, nc: int):
         raise ValueError(f"taumol20 chunk: taug/taur must be [nc, nlay, NGPTSW] = {(nc, nlay, NGPTSW)}")
     ndayp = ctx.st[SW_NDAY_KEY]
     stream = getattr(ctx, "stream", None)
+    from namgpu.physics.rrtm import sw_seam
+    if sw_seam._use_pm_fast() and sw_seam.KEY_L in ctx.tables:
+        L = ctx.tables[sw_seam.KEY_L]
+        buf = sw_seam._pm_bufs(ctx, nlay, nc)
+        _launch(L, buf["tg"][NS20:], buf["tr"][NS20:], None, tab,
+                ncols=nc, nlay=nlay, lc=1, lk=nc, ca=(1, nc, nlay * nc),
+                tg=(1, nc, nlay * nc), cstart=cstart, ndayp=ndayp, nday_host=0, sf=None,
+                stream=stream)
+        return ch
     _launch(ch, ch["taug"][..., NS20:], ch["taur"][..., NS20:], None, tab,
             ncols=nc, nlay=nlay, lc=nlay, lk=1, ca=(nlay * MAXGAS, MAXGAS, 1),
             tg=(nlay * NGPTSW, NGPTSW, 1), cstart=cstart, ndayp=ndayp, nday_host=0, sf=None,

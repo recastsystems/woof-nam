@@ -40,13 +40,25 @@ def run(ctx):
         raise RuntimeError(
             "dyn-adv1-vert-t: vertical coordinate not set (grid.set_vcoord); pdsg1 missing")
 
+    pdsg1 = _device_vector(ctx, "pdsg1", g.pdsg1)
+    scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
+    if kernels.fast_kernels() and kernels.LAUNCH_HOOK is None and lm <= 64:
+        kern = kernels.get(UNIT, "adv1_vert_t_fast")
+        ncols = im * jm
+        with scope:
+            kern(((ncols + 127) // 128,), (128,), (
+                np.int32(im), np.int32(jm), np.int32(lm),
+                np.float32(ctx.dt),
+                st["PD"], st["PDO"], st["PSGDT"], st["DSG2"], pdsg1,
+                st["T"], st["TCT"],
+            ))
+        return
+
     rcmt = st.add("ADV1_RCMT", (lm, jm, im))
     crt = st.add("ADV1_CRT", (lm, jm, im))
-    pdsg1 = _device_vector(ctx, "pdsg1", g.pdsg1)
 
     kern = kernels.get(UNIT, KERNEL)
     grid = kernels.grid_cols(im, jm)
-    scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
     with scope:
         kern(grid, kernels.BLOCK_COL, (
             np.int32(im), np.int32(jm), np.int32(lm),

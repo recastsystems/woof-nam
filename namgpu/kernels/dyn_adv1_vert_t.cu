@@ -130,3 +130,93 @@ extern "C" __global__ void adv1_vert_t(
                   + rstt_l) * rcmt[c] - t[c];
     }
 }
+#ifdef NAMGPU_FAST_KERNELS
+extern "C" __global__ __launch_bounds__(128, 2) void adv1_vert_t_fast(
+    const int IM, const int JM, const int LM,
+    const float dt,
+    const float* __restrict__ pd,
+    const float* __restrict__ pdo,
+    const float* __restrict__ psgdt,
+    const float* __restrict__ dsg2,
+    const float* __restrict__ pdsg1,
+    const float* __restrict__ t,
+    float* __restrict__ tct)
+{
+    __shared__ float s_dsg2[64];
+    __shared__ float s_pdsg1[64];
+    if (threadIdx.x < LM) {
+        s_dsg2[threadIdx.x] = dsg2[threadIdx.x];
+        s_pdsg1[threadIdx.x] = pdsg1[threadIdx.x];
+    }
+    __syncthreads();
+
+    COLUMN_IJ(IM, JM)
+    if (i0 < 1 || i0 > IM - 2 || j0 < 1 || j0 > JM - 2) return;
+
+    const float w1  = 0.9f;
+    const float w2  = 2.0f - w1;
+    const float dtq = dt * 0.25f;
+    const size_t stride = (size_t)IM * (size_t)JM;
+    const size_t c2 = IDX2(i0, j0, IM);
+    const float pdop = (pd[c2] + pdo[c2]) * 0.5f;
+
+    float rcmt_a[64], crt_a[64], rstt_a[64];
+    const float* p_psg = psgdt + c2;
+    const float* p_t = t + c2;
+
+    // F1: l0 = 0
+    float pvvlo = p_psg[0] * dtq;
+    float vvlo  = pvvlo / (s_dsg2[0] * pdop + s_pdsg1[0]);
+    float cmt   = -vvlo * w2 + 1.0f;
+    float rcmt_p = 1.0f / cmt;
+    float crt_p  = vvlo * w2;
+    float t_cur  = p_t[0];
+    float t_nxt  = p_t[stride];
+    float rstt_p = (-vvlo * w1) * (t_nxt - t_cur) + t_cur;
+    rcmt_a[0] = rcmt_p;
+    crt_a[0]  = crt_p;
+    rstt_a[0] = rstt_p;
+
+    float t_prv = t_cur; t_cur = t_nxt;
+
+    // F2: l0 = 1 .. LM-2
+    for (int l0 = 1; l0 < LM - 1; ++l0) {
+        const size_t off = (size_t)l0 * stride;
+        const float rdp   = 1.0f / (s_dsg2[l0] * pdop + s_pdsg1[l0]);
+        const float pvvup = pvvlo;
+        pvvlo = p_psg[off] * dtq;
+        const float vvup = pvvup * rdp;
+        vvlo = pvvlo * rdp;
+        const float cf = -vvup * w2 * rcmt_p;
+        cmt = -crt_p * cf + ((vvup - vvlo) * w2 + 1.0f);
+        rcmt_p = 1.0f / cmt;
+        crt_p  = vvlo * w2;
+        t_nxt = p_t[off + stride];
+        rstt_p = -rstt_p * cf + t_cur - ((t_cur - t_prv) * vvup + (t_nxt - t_cur) * vvlo) * w1;
+        rcmt_a[l0] = rcmt_p;
+        crt_a[l0]  = crt_p;
+        rstt_a[l0] = rstt_p;
+        t_prv = t_cur; t_cur = t_nxt;
+    }
+
+    // F3: l0 = LM-1
+    const int lt = LM - 1;
+    const float vvup_t = pvvlo / (s_dsg2[lt] * pdop + s_pdsg1[lt]);
+    const float cf_t   = -vvup_t * w2 * rcmt_p;
+    cmt = -crt_p * cf_t + (vvup_t * w2 + 1.0f);
+    const float rcmt_t = 1.0f / cmt;
+    const float rstt_t = -rstt_p * cf_t + t_cur - (t_cur - t_prv) * vvup_t * w1;
+    float tct_next = rstt_t * rcmt_t - t_cur;
+    tct[c2 + (size_t)lt * stride] = tct_next;
+    float t_above = t_cur;
+
+    // F4: back substitution l0 = LM-2 .. 0
+    for (int l0 = LM - 2; l0 >= 0; --l0) {
+        const size_t c = c2 + (size_t)l0 * stride;
+        const float t_l = t[c];
+        tct_next = (-crt_a[l0] * (t_above + tct_next) + rstt_a[l0]) * rcmt_a[l0] - t_l;
+        tct[c] = tct_next;
+        t_above = t_l;
+    }
+}
+#endif  // NAMGPU_FAST_KERNELS

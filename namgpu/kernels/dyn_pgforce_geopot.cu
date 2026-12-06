@@ -86,3 +86,54 @@ extern "C" __global__ void dyn_pgforce_geopot(
         filo = fiup;
     }
 }
+#ifdef NAMGPU_FAST_KERNELS
+extern "C" __global__ void dyn_pgforce_geopot_fast(
+    const float* __restrict__ fis,
+    const float* __restrict__ pd,
+    const float* __restrict__ t,
+    const float* __restrict__ q,
+    const float* __restrict__ cw,
+    const float* __restrict__ pint,
+    const float* __restrict__ dsg2,
+    const float* __restrict__ pdsg1,
+    float* __restrict__ rtop,
+    float* __restrict__ apel_3d,
+    float* __restrict__ fim_3d,
+    float* __restrict__ dfi_3d,
+    const int im, const int jm, const int lm)
+{
+    __shared__ float s_dsg2[64];
+    __shared__ float s_pdsg1[64];
+    if (threadIdx.x < lm && lm <= 64) {
+        s_dsg2[threadIdx.x] = dsg2[threadIdx.x];
+        s_pdsg1[threadIdx.x] = pdsg1[threadIdx.x];
+    }
+    __syncthreads();
+
+    COLUMN_IJ(im, jm)
+    const size_t stride = (size_t)im * (size_t)jm;
+    const size_t c2 = IDX2(i0, j0, im);
+    float filo = fis[c2];
+    const float pdij = pd[c2];
+    float p_hi = pint[c2 + (size_t)lm * stride];
+
+    for (int l0 = lm - 1; l0 >= 0; --l0) {
+        const size_t k = c2 + (size_t)l0 * stride;
+        const float p_lo = pint[k];
+        const float apelp = (p_lo + p_hi) * 0.5f;
+        p_hi = p_lo;
+        apel_3d[k] = apelp;
+
+        const float dfdp = (q[k] * 0.608f + (1.0f - cw[k])) * t[k] * NMMB_R_D / apelp;
+        const float d2 = (lm <= 64) ? s_dsg2[l0] : dsg2[l0];
+        const float p1 = (lm <= 64) ? s_pdsg1[l0] : pdsg1[l0];
+        const float dfip = dfdp * (d2 * pdij + p1);
+        rtop[k] = dfdp;
+
+        const float fiup = filo + dfip;
+        dfi_3d[k] = dfip * 0.5f;
+        fim_3d[k] = (filo + fiup) * 0.5f;
+        filo = fiup;
+    }
+}
+#endif  // NAMGPU_FAST_KERNELS

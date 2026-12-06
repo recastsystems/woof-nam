@@ -429,7 +429,7 @@ def nest_sheets(history, source: str, out: Path, leads=None, products=NEST_PRODU
                 sel_f = [str(pvalid[v]) for v in sorted(want_f) if v in pvalid]
                 r_ = maps.render([*sel_f, "--out", str(panel_dir / "parent" / f"w{abs(hash(fr_)) % 10**8}"),
                                   "--products", ",".join(products), "--width", str(width), "--height", str(height),
-                                  "--bounds", maps.bounds_arg(fr_)])
+                                  "--bounds=" + maps.bounds_arg(fr_)])
                 keep_v = {f"{start + timedelta(hours=h):%Y%m%d%H}" for h in hs}
                 r_["written"] = [p_ for p_ in r_["written"] if any(
                     f"_f{int(round(((start + timedelta(hours=h)) - ptime[pfiles[0]][1]).total_seconds() / 3600)):03d}_"
@@ -438,7 +438,7 @@ def nest_sheets(history, source: str, out: Path, leads=None, products=NEST_PRODU
                 pres["failures"] += r_["failures"]
         else:
             pres = maps.render([*sel, "--out", str(panel_dir / "parent"), "--products", ",".join(products),
-                                "--width", str(width), "--height", str(height), "--bounds", maps.bounds_arg(frame)])
+                                "--width", str(width), "--height", str(height), "--bounds=" + maps.bounds_arg(frame)])
         plabel = maps.source_label(maps.resolution_km(pfiles[-1])) + " parent"
         steps = sorted(pvalid)
         gaps = [b - a for a, b in zip(steps, steps[1:])]

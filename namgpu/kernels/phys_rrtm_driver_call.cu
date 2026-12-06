@@ -203,6 +203,14 @@ extern "C" __global__ void phys_rrtm_driver_call(
         PRSI[IDX3(i0, j0, l0 + 1, IM, JM)] = P8W[IDX3(i0, j0, l0 + 1, IM, JM)] / 1000.0f;
         const float prsl = P_PHY[cl] / 1000.0f;
         PRSL[cl] = prsl;
+#ifdef NAMGPU_FAST_MATH
+        PRSLK[cl] = powf(prsl * 0.01f, RRTM_R_OVER_CP);
+        const float t = T[cl];
+        const float q = Q[cl];
+        const float cw = CW[cl];
+        const float rtvr = __fdividef(1.0f, NMMB_R_D * (q * 0.608f + 1.0f - cw) * t);
+        VVEL[cl] = OMGALF[cl] * 1000.0f * prsl * rtvr;
+#else  // NAMGPU_FAST_MATH
         /* Fortran PRSLK = (PRSL*0.01d0)**(R/CP): double base, R/CP formed in single then promoted. */
         PRSLK[cl] = (float)pow((double)prsl * 0.01, (double)RRTM_R_OVER_CP);
         const float t = T[cl];
@@ -212,6 +220,7 @@ extern "C" __global__ void phys_rrtm_driver_call(
          * evaluated left to right in double, stored single (not used by grrad, kept). */
         const float rtvr = 1.0f / (NMMB_R_D * (q * 0.608f + 1.0f - cw) * t);
         VVEL[cl] = (float)((double)OMGALF[cl] * 1000.0 * (double)prsl * (double)rtvr);
+#endif  // NAMGPU_FAST_MATH
         GT[cl] = t;
         GQ[cl] = q;
         /* GR1: 1 ozone, 2 reserved (aerosol), 3 total condensate, 4-9 Thompson hydrometeors */

@@ -95,6 +95,14 @@ TRANSIENT_TABLES = ("rrtm_call:chunkctx", "gwd_dem", "tempo")  # tempo: TEMPO mo
 TRANSIENT_TABLE_PREFIXES = ("rrtm_prep:", "hdiff_")
 TRANSIENT_TABLE_KEEP_PREFIXES = ("rrtm_prep:vec:",)
 TRANSIENT_ATTRS = ("history_fields",)
+# Step-local words of the CUDA step graphs (driver.Driver._run_group_graphed, full memory path) and of the fused
+# pressure-gradient wind update: the step-number word drv-rdtemp reads in a replay (set before each physics group
+# that reads it; only the fast kernel text has the kernel that sets it), the capture flag, and the flag
+# dyn-pgforce-uvupdate leaves for dyn-updateuv inside one step. None of them carries state from one step to the next,
+# so a set leaves them out: a set holds the same names on either memory path, with the graphs on or off, and any mode
+# (the proof mode, namgpu.ad) can step it.
+TRANSIENT_TABLES += ("step_ntsd_dev",)
+TRANSIENT_ATTRS += ("capturing", "_pgforce_fused_updateuv")
 
 
 def transient(ctx) -> dict:

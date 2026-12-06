@@ -1,6 +1,6 @@
-"""The boundary-strip launch of the ADV1/ADV2 boundary kernels (NAMGPU_FAST_KERNELS=1, experimental, off by default).
+"""The boundary-strip launch of the ADV1/ADV2 boundary kernels (NAMGPU_FAST_KERNELS, on by default from 0.3.2).
 
-CPU: the switch off gives the rectangle the kernels always had; on, the strip launch covers every point any of the
+CPU: the proof mode (NAMGPU_FAST_KERNELS=0) gives the rectangle the kernels always had; on, the strip launch covers every point any of the
 three kernels' own predicates selects, each point once; recorded (adjoint) launches, row slabs and narrow grids keep
 the rectangle. Card (WOOF_NAM_GPU_TESTS=1): the three kernels give the same bits in every output word, interior
 included, from the rectangle and from the strip launch on identical inputs.
@@ -90,13 +90,19 @@ def _selected(im, jm, lnsad):
     return t | uv
 
 
-def test_default_is_the_rectangle():
-    with switch(None):
+def test_proof_mode_is_the_rectangle():
+    with switch("0"):
         for im, jm, lnsad in SHAPES:
             assert bl.launch_shape(_ctx(im, jm, 60), lnsad) == _rect(im, jm, 60)
-    for value in ("", "0", "true", "yes"):
+    with switch(" 0 "):
+        assert bl.launch_shape(_ctx(954, 835, 60), 7) == _rect(954, 835, 60)
+
+
+def test_default_is_the_strip_launch():
+    for value in (None, "", "1", "true"):
         with switch(value):
-            assert bl.launch_shape(_ctx(954, 835, 60), 7) == _rect(954, 835, 60), value
+            grid, block = bl.launch_shape(_ctx(954, 835, 60), 7)
+            assert block == (128, 1, 1) and grid == (250, 1, 60), (value, grid, block)
 
 
 def test_strip_launch_size_conus():

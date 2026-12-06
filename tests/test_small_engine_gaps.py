@@ -258,6 +258,36 @@ def test_nest_door_writes_restart_sets_and_resumes_without_fetch_or_start(tmp_pa
     assert len(fetched) == 1                         # no second fetch
 
 
+def _a_set(root, restart):
+    st = root / f"{restart.PREFIX}2026-11-12_21:00:00"
+    st.mkdir(parents=True)
+    (st / "meta.json").write_text(json.dumps({"format": restart.FORMAT, "ntimestep": 432}))
+    (st / "COMPLETE").write_text("")
+    (root / restart.LATEST).write_text(st.name)
+    return st
+
+
+@pytest.mark.parametrize("given", [True, False])
+def test_nest_door_resume_writes_its_sets_where_asked(tmp_path, monkeypatch, given):
+    """Fail-first (published 0.3.1): a resume without --restart-every passed no --restart-dir, so the forecast took the
+    first run's restart root from the set: --restart-dir was ignored, the sets went into the first run's folder and,
+    with --restart-keep 1, the set it resumed from was deleted. Now a resume writes into --restart-dir, or into its own
+    <out>/run/restart, with its own --restart-keep."""
+    from namgpu import restart
+    seen, fetched = [], []
+    ncli = _door(monkeypatch, tmp_path, seen, fetched)
+    st = _a_set(tmp_path / "first" / "run" / "restart", restart)
+    out = tmp_path / "second"
+    extra = ["--restart-dir", str(tmp_path / "mine")] if given else []
+    assert ncli.main([*BOX, "--out", str(out), "--cases-root", str(tmp_path / "cases"), "--resume", str(st),
+                      "--restart-keep", "2", *extra]) == 0
+    run = next(c for c in seen if "namgpu.run_forecast" in c)
+    want = (tmp_path / "mine") if given else (out / "run" / "restart")
+    assert run[run.index("--restart-dir") + 1] == str(want.resolve())
+    assert run[run.index("--restart-keep") + 1] == "2"
+    assert "--restart-every" not in run          # the cadence is the set's own (run_forecast reads it from the set)
+
+
 @pytest.mark.parametrize("extra", [["--cards", "2"], ["--two-way"]])
 def test_nest_door_refuses_restarts_where_no_set_is_written(tmp_path, monkeypatch, capsys, extra):
     seen, fetched = [], []

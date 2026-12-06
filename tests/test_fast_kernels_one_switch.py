@@ -19,6 +19,7 @@ USERS = (
     "physics/rrtm/sw_seam.py",
     "physics/rrtm/phys_rrtm_sw_swrad.py",
     "physics/rrtm/lw_core.py",
+    "boundary/bnd_bocoh_blend.py",
 )
 
 

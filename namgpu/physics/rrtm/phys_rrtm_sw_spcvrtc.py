@@ -126,7 +126,7 @@ def spcvrtc(inp: dict, out: dict, gpoint, band, exp_tbl, sfluxzen, stream=None, 
 
     With ``packed_depths=(taug, taur)`` (contiguous float32 [112, nlay, jm, im]) it launches once per spectral band
     (14 launches); each column loops over its band's g-points in the same order through the same single-g-point
-    routine. sw_seam passes it only under NAMGPU_FAST_KERNELS=1 (experimental, off by default).
+    routine. sw_seam passes it only with the fast kernels on (the default from 0.3.2).
     """
     import cupy as cp  # noqa: F401  (device arrays arrive as cupy arrays)
 

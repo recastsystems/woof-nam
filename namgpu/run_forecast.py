@@ -102,6 +102,78 @@ def _reserve_step_lmem(rec) -> None:
           f"{lm['reserved_gib']} GiB ({lm['delta_gib']:+} GiB device used)", flush=True)
 
 
+#: io_history_fields.HANDOFF_ENV (named here so the door does not import the card modules before its checks)
+HANDOFF_ENV = "NAMGPU_HISTORY_HANDOFF"
+#: what namgpu.cli puts there for `woof-nam run`: the door decides (handoff_choice); a run started by another door
+#: (`woof-nam nest`, the suite) leaves the variable unset and its configfile decides, as before
+HANDOFF_DOOR = "door"
+
+
+def handoff_choice(a) -> str | None:
+    """The nest hand-off set of a `woof-nam run`: on by default on one card, off with --no-handoff or several cards
+    (tools/history_merge.py writes no soil-layer dimension; io_history_fields.handoff_fields is one-card only).
+    Sets HANDOFF_ENV to "1" or "0" for this process and the run's children, prints the one line a user needs, and
+    returns that line (None when another door decides). Before this, `woof-nam run` never wrote the set, so the
+    README's one-way nest inside a woof-nam 12 km run was refused (and, given --parent-credit, stopped with a
+    traceback asking for a configfile key the run door could not set)."""
+    cur = os.environ.get(HANDOFF_ENV, "").strip()
+    if a.no_handoff:
+        os.environ[HANDOFF_ENV] = "0"
+        return None
+    if cur != HANDOFF_DOOR:
+        return None
+    if a.cards > 1:
+        os.environ[HANDOFF_ENV] = "0"
+        line = ("woof-nam run: no nest hand-off set in the history: --cards N writes none (the several-card history "
+                "merge has no soil-layer dimension); a run on one card writes it")
+    else:
+        os.environ[HANDOFF_ENV] = "1"
+        line = ("woof-nam run: the history carries the nest hand-off set: `woof-nam nest --source parent "
+                "--parent-run <this --out>` runs a nest inside this run (--no-handoff leaves it out)")
+    print(line, flush=True)
+    return line
+
+
+def nest_set_refusal(set_dir, meta: dict) -> str | None:
+    """The one-line refusal of `woof-nam run --resume` on a set `woof-nam nest` wrote, with the command that resumes
+    it, or None. The nest door writes its grid's configfile beside its run folder (<out>/nam_configfile_<name>, the
+    run in <out>/run) and keeps its own environment (radiation rows, parent run, credits), so only it resumes its
+    sets. Before, the run door took such a set for the 954 x 835 parent: it rewrote the nest's OUTPUTS.json, then
+    refused for that grid's memory."""
+    cf, out = meta.get("configfile"), meta.get("out")
+    if not cf or not out:
+        return None
+    cf, out = Path(str(cf)), Path(str(out))
+    if not (cf.name.startswith("nam_configfile_") and cf.parent == out.parent):
+        return None
+    door_out = out.parent
+    argv = None
+    try:
+        argv = json.loads((door_out / "nest-receipt.json").read_text()).get("argv")
+    except (OSError, ValueError):
+        pass
+    if argv:
+        import shlex
+        words, skip = [], False
+        for w in argv:
+            if skip:
+                skip = False
+                continue
+            if w == "--resume":
+                skip = True
+                continue
+            if w.startswith("--resume="):
+                continue
+            words.append(w)
+        if words and words[0] != "nest":
+            words = ["nest", *words]
+        cmd = f"woof-nam {shlex.join(words)} --resume {set_dir}"
+    else:
+        cmd = f"woof-nam nest <the options of the run that wrote it> --resume {set_dir}"
+    return (f"woof-nam run: refused: --resume {set_dir}: this restart set was written by woof-nam nest (its grid "
+            f"{cf.name[len('nam_configfile_'):]}, run folder {door_out}); resume it with the nest door: {cmd}")
+
+
 def memory_check(a) -> int:
     """Pre-flight of `woof-nam run`, the nest door's estimate (nest/domain.py vram_estimate) on the run's grid and
     rows: refuse in one line when the card cannot hold the run, before any allocation. 0.1.2 had none, so the 12 km
@@ -318,6 +390,11 @@ def main(argv=None):
                          "memory) for this long (default 900)")
     ap.add_argument("--no-columns", action="store_true",
                     help="no sounding column store after the run (<out>/columns/d01/*.wcol; woof-nam columns)")
+    ap.add_argument("--no-handoff", action="store_true",
+                    help="leave the nest hand-off set out of the history. By default a one-card run writes it (the "
+                         "land and water surface state, about 12 more fields an hour, and the grid and start-source "
+                         "attributes), so `woof-nam nest --source parent --parent-run <out>` can run a nest inside "
+                         "this run. Several cards (--cards N) write no hand-off set and say so")
     ap.add_argument("--maps-only", action="store_true", help=argparse.SUPPRESS)   # internal: the post-run maps tail (no CUDA)
     ap.add_argument("--cards", type=int, default=1,
                     help="number of cards (default 1). N > 1 runs one process per card, each owning a band of whole "
@@ -444,6 +521,15 @@ def main(argv=None):
         from namgpu import restart as rstmod
         a.resume = rstmod.resolve(a.resume if a.resume.is_absolute() else paths.work_root() / a.resume)
         resume_meta = rstmod.read_meta(a.resume)
+        if "NAMGPU_RANK" not in os.environ and os.environ.get("NAMGPU_PREFLIGHT_DONE") != "nest":
+            # (the nest door resumes its own sets through this module: it sets NAMGPU_PREFLIGHT_DONE=nest)
+            why = nest_set_refusal(a.resume, resume_meta)
+            if why:
+                raise SystemExit(why)
+            # the set's own grid when nothing names one (a conus4 set resumed with no --domain ran on conus12)
+            _cf = resume_meta.get("configfile")
+            if _cf and a.domain is None and not os.environ.get("NAMGPU_CONFIGFILE") and Path(_cf).is_file():
+                os.environ["NAMGPU_CONFIGFILE"] = str(_cf)
         a.case = a.case or (resume_meta["case_dir"] if Path(resume_meta["case_dir"]).is_dir() else resume_meta["case"])
         a.out = a.out or Path(resume_meta["out"])
         a.source = resume_meta["source"]
@@ -554,6 +640,8 @@ def main(argv=None):
         raise SystemExit("--restart-every / --resume run on one card in this release: with --cards N every rank "
                          "would write its own rows and the resume would have to load them on the same N cards, "
                          "which is not written yet")
+    if "NAMGPU_RANK" not in os.environ and not a.maps_only:
+        handoff_choice(a)
     if a.maps_only:
         return maps_only(a.case, a.out if a.out.is_absolute() else paths.work_root() / a.out, a.case_dir,
                          not a.no_columns, wait=not a.no_products_wait, stall_s=a.products_stall_s,
@@ -575,12 +663,6 @@ def main(argv=None):
     if "NAMGPU_RANK" not in os.environ:
         start0 = domains.start_of(Path(a.case) if a.case_dir is not None else paths.case_dir(a.case))   # the name, in one line
         missing_case_folder(a, start0)
-        _out0 = a.out if a.out.is_absolute() else paths.work_root() / a.out
-        _out0.mkdir(parents=True, exist_ok=True)
-        sched.write(_out0, start0)                 # before the GRIB2 follower starts: it reads its times from here
-        print(f"woof-nam run: writes {sched.line()} ({_out0 / 'OUTPUTS.json'})", flush=True)
-        for note in sched.notes:
-            print(f"woof-nam run: {note}", flush=True)
         rc = memory_check(a)
         if rc:
             return rc
@@ -594,6 +676,14 @@ def main(argv=None):
                 _gwd.terrain_source()
             except FileNotFoundError as e:
                 raise SystemExit(f"woof-nam run: refused: {e}") from None
+        # after every refusal: a refused run leaves no folder and no OUTPUTS.json (it used to write both first, and
+        # a refused resume rewrote the set's run's list); before the GRIB2 follower starts: it reads its times here
+        _out0 = a.out if a.out.is_absolute() else paths.work_root() / a.out
+        _out0.mkdir(parents=True, exist_ok=True)
+        sched.write(_out0, start0)
+        print(f"woof-nam run: writes {sched.line()} ({_out0 / 'OUTPUTS.json'})", flush=True)
+        for note in sched.notes:
+            print(f"woof-nam run: {note}", flush=True)
     static_rec = None
     if "NAMGPU_RANK" not in os.environ:
         # the /dev/shm leftovers of runs that ended (killed column workers, a dead forecast's history blocks):
@@ -681,6 +771,8 @@ def main(argv=None):
     rec = {"case": a.case, "source": a.source, "hours": a.hours, "dt": cfg.dt, "skipped_init": skip,
            "domain": domains.current()["name"], "grid": [int(cfg.im), int(cfg.jm), int(cfg.lm)],
            "cards": int(os.environ.get("NAMGPU_NRANKS", "1")), "woof_nam": _version()}
+    from namgpu.io import io_history_fields as _ihf
+    rec["history_handoff"] = bool(_ihf.handoff_on(cfg))   # a nest can start inside this run (--source parent)
     if getattr(a, "lead", 0) and a.source == "gfs":
         rec.update(_lead_receipt(a.lead, ctx.start))
     _wplan = __import__("namgpu.init.sources", fromlist=["read_start"]).read_start(ctx.case_dir)

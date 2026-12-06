@@ -142,7 +142,10 @@ def run_chunk(ctx, ch: dict, cstart: int, nc: int):
         raise ValueError(
             f"taumol19 chunk: cstart={cstart} and nc={nc} must be multiples of CHK={CHK}; the Fortran "
             "MINVAL(laytrop) groups are CHK day columns, so another partition gives another minimum")
-    tab = load_tables()
+    tab = ctx.tables.get("rrtm_sw_taumol19_tab")
+    if tab is None:
+        tab = load_tables()
+        ctx.tables["rrtm_sw_taumol19_tab"] = tab
     colmol = ch["colmol"]
     if colmol.shape[0] != nc:
         raise ValueError(f"taumol19 chunk: colmol {colmol.shape} does not match nc={nc}")
@@ -151,7 +154,16 @@ def run_chunk(ctx, ch: dict, cstart: int, nc: int):
         raise ValueError(f"taumol19 chunk: taug/taur must be [nc, nlay, NGPTSW] = {(nc, nlay, NGPTSW)}")
     ndayp = ctx.st[SW_NDAY_KEY]
     stream = getattr(ctx, "stream", None)
-    return _launch(ch, ch, load_tables(), ncols=nc, nlay=nlay, lc=nlay, lk=1,
+    from namgpu.physics.rrtm import sw_seam
+    if sw_seam._use_pm_fast() and sw_seam.KEY_L in ctx.tables:
+        L = ctx.tables[sw_seam.KEY_L]
+        buf = sw_seam._pm_bufs(ctx, nlay, nc)
+        out = {"taug": buf["tg"], "taur": buf["tr"]}
+        return _launch(L, out, tab, ncols=nc, nlay=nlay, lc=1, lk=nc,
+                       ca=(1, nc, nlay * nc), tg=(1, nc, nlay * nc),
+                       cstart=cstart, ndayp=ndayp, nday_host=0, stream=stream,
+                       kmin_col=None if kcol is None else kcol[:nc])
+    return _launch(ch, ch, tab, ncols=nc, nlay=nlay, lc=nlay, lk=1,
                    ca=(nlay * MAXGAS, MAXGAS, 1), tg=(nlay * NGPTSW, NGPTSW, 1),
                    cstart=cstart, ndayp=ndayp, nday_host=0, stream=stream,
                    kmin_col=None if kcol is None else kcol[:nc])

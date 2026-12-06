@@ -396,6 +396,10 @@ def main(argv=None) -> int:
     print(f"two-way: parent {rec['grids']['parent']} dt {ctx_p.cfg.dt:g} s, nest {rec['grids']['nest']} dt "
           f"{ctx_c.cfg.dt:g} s, ratio {ratio} in time and {space_ratio(ctx_p.cfg, ctx_c.cfg)} in space, SW corner on parent H ({i_ps}, {j_ps}), feedback "
           f"{'on, w ' + str(a.wgt) if a.two_way else 'off (concurrent one-way)'}", flush=True)
+    # the line every run log carries (README: the run log names the memory path); a live-parent run had none
+    from namgpu import state as _statemod
+    rec["memory_path"] = _mp = _statemod.memory_path()
+    print(f"memory path: {_mp['path']} ({_mp['how']})", flush=True)
 
     hours_log = []
     stage = {"parent_s": 0.0, "nest_s": 0.0}

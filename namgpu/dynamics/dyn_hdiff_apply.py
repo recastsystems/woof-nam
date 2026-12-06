@@ -51,11 +51,27 @@ def run(ctx):
     fmly = st["FMLY_3D"]
     s = _diff_scratch(ctx, lm, jm, im)
 
-    diff = kernels.get(UNIT, DIFF_KERNEL)
-    update = kernels.get(UNIT, UPDATE_KERNEL)
     grid = kernels.grid_2d(im, jm, lm)
     block = kernels.BLOCK_2D
     scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
+    if kernels.fast_kernels() and kernels.LAUNCH_HOOK is None:
+        diff_f = kernels.get(UNIT, "dyn_hdiff_apply_diff_fast")
+        copy_f = kernels.get(UNIT, "dyn_hdiff_apply_copy_fast")
+        with scope:
+            diff_f(grid, block, (
+                np.int32(lm), np.int32(im), np.int32(jm), FACDIF, fmlx, fmly,
+                st["T"], st["Q"], st["CW"], st["Q2"], st["U"], st["V"], def3d,
+                st["HDACX"], st["HDACY"], st["HDACVX"], st["HDACVY"],
+                s["tdif"], s["qdif"], s["cdif"], s["q2dif"], s["udif"], s["vdif"],
+            ))
+            copy_f(grid, block, (
+                np.int32(lm), np.int32(im), np.int32(jm),
+                st["T"], st["Q"], st["CW"], st["Q2"], st["U"], st["V"],
+                s["tdif"], s["qdif"], s["cdif"], s["q2dif"], s["udif"], s["vdif"],
+            ))
+        return
+    diff = kernels.get(UNIT, DIFF_KERNEL)
+    update = kernels.get(UNIT, UPDATE_KERNEL)
     with scope:
         diff(grid, block, (
             np.int32(lm), np.int32(im), np.int32(jm), fmlx, fmly,

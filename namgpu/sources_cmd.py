@@ -58,7 +58,10 @@ def main(argv=None) -> int:
         what = (f"forecast hours {r['posted']}" if r["posted"] else
                 f"analyses every {r['analysis_every_h']} h" if r["analysis_every_h"] else r["starts"])
         reach = f", to {r['reach_h']} h" if r.get("reach_h") else ""
-        print(f"{r['name']:<9} {span:<32} {what}; edges every {r['edges_every_h']} h from {r['edges_from']}{reach}")
+        # parent: the edges come at the spacing the parent run wrote (every hour for woof-nam run), so no one number
+        edges = (f"edges every {r['edges_every_h']} h" if r["edges_every_h"] is not None
+                 else "edges every hour the parent wrote")
+        print(f"{r['name']:<9} {span:<32} {what}; {edges} from {r['edges_from']}{reach}")
     return 0
 
 

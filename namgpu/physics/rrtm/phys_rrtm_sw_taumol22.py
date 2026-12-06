@@ -68,10 +68,17 @@ def load_tables() -> dict:
     return tab
 
 
-def _launch(ch: dict, tab: dict, ndayp, nc: int, nlay: int, cstart: int, stream=None) -> None:
+def _launch(ch: dict, tab: dict, ndayp, nc: int, nlay: int, cstart: int, stream=None,
+            out: dict = None, lc=None, lk=None, ca=None, tg=None) -> None:
     kern = kernels.get(UNIT, KERNEL)
     block = kernels.BLOCK_COL
     grid = ((nc + block[0] - 1) // block[0], 1, 1)
+    if out is None:
+        out = ch
+    if lc is None:
+        lc, lk = nlay, 1
+        ca = (nlay * MAXGAS, MAXGAS, 1)
+        tg = (nlay * NGPTSW, NGPTSW, 1)
     args = (
         ch["colmol"], ch["colamt"], ch["laytrop"],
         ch["fac00"], ch["fac01"], ch["fac10"], ch["fac11"],
@@ -80,10 +87,10 @@ def _launch(ch: dict, tab: dict, ndayp, nc: int, nlay: int, cstart: int, stream=
         ch["jp"], ch["jt"], ch["jt1"],
         tab["absa"], tab["absb"], tab["selfref"], tab["forref"],
         ndayp, np.int32(cstart), np.int32(nc), np.int32(nlay),
-        np.int64(nlay), np.int64(1),                              # lc, lk: [nc, nlay]
-        np.int64(nlay * MAXGAS), np.int64(MAXGAS), np.int64(1),   # colamt [nc, nlay, 6]
-        np.int64(nlay * NGPTSW), np.int64(NGPTSW), np.int64(1),   # taug, taur [nc, nlay, 112]
-        ch["taug"], ch["taur"],
+        np.int64(lc), np.int64(lk),                               # lc, lk: [nc, nlay] (plane order: 1, nc)
+        np.int64(ca[0]), np.int64(ca[1]), np.int64(ca[2]),        # colamt [nc, nlay, 6]
+        np.int64(tg[0]), np.int64(tg[1]), np.int64(tg[2]),        # taug, taur [nc, nlay, 112]
+        out["taug"], out["taur"],
     )
     scope = stream if stream is not None else contextlib.nullcontext()
     with scope:
@@ -108,7 +115,16 @@ def run_chunk(ctx, ch: dict, cstart: int, nc: int):
     if ch["taug"].shape != (nc, nlay, NGPTSW) or ch["taur"].shape != (nc, nlay, NGPTSW):
         raise ValueError(f"taumol22 chunk: taug/taur must be [nc, nlay, NGPTSW] = {(nc, nlay, NGPTSW)}")
     ndayp = ctx.st[SW_NDAY_KEY]
-    _launch(ch, tab, ndayp, nc, nlay, cstart, stream=getattr(ctx, "stream", None))
+    stream = getattr(ctx, "stream", None)
+    from namgpu.physics.rrtm import sw_seam
+    if sw_seam._use_pm_fast() and sw_seam.KEY_L in ctx.tables:
+        L = ctx.tables[sw_seam.KEY_L]
+        buf = sw_seam._pm_bufs(ctx, nlay, nc)
+        _launch(L, tab, ndayp, nc, nlay, cstart, stream=stream,
+                out={"taug": buf["tg"], "taur": buf["tr"]},
+                lc=1, lk=nc, ca=(1, nc, nlay * nc), tg=(1, nc, nlay * nc))
+        return ch
+    _launch(ch, tab, ndayp, nc, nlay, cstart, stream=stream)
     return ch
 
 

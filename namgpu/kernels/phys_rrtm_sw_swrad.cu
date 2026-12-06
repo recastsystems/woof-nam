@@ -89,7 +89,11 @@ extern "C" __global__ void swrad_zero_cld(
     if (zcf1[t] > 0.0f) return;                       // cloudy sky column: cldprop runs
     for (int k0 = 0; k0 < nlay; ++k0) {
         cldfrc[(size_t)t * nlay + k0] = 0.0f;
+#ifdef NAMGPU_FAST_KERNELS
+        (void)cldfmc;
+#else  // NAMGPU_FAST_KERNELS
         for (int g = 0; g < SW_NGPTSW; ++g) cldfmc[((size_t)t * nlay + k0) * SW_NGPTSW + g] = 0.0f;
+#endif  // NAMGPU_FAST_KERNELS
         for (int ib = 0; ib < SW_NBDSW; ++ib) {
             const size_t q = ((size_t)t * nlay + k0) * SW_NBDSW + ib;
             taucw[q] = 0.0f;
@@ -277,6 +281,164 @@ extern "C" __global__ void swrad_prep(
     zcf0[t] = z0;
     zcf1[t] = 1.0f - z0;
 }
+#ifdef NAMGPU_FAST_KERNELS
+
+extern "C" __global__ void swrad_prep_pm(
+    const float* __restrict__ plyr, const float* __restrict__ plvl, const float* __restrict__ tlyr,
+    const float* __restrict__ qlyr, const float* __restrict__ olyr,
+    const float* __restrict__ gasvmr, const float* __restrict__ clouds,
+    const float* __restrict__ faersw, const float* __restrict__ cosz,
+    const float* __restrict__ sfcalb, const int* __restrict__ icsdsw,
+    const int* __restrict__ idxday, const int* __restrict__ ndayp,
+    int cstart, int nc, int nlay, int nlp1, int im, int jm,
+    int ivflip, int iswrgas, int iswcliq, int iovrsw, int isubcsw, int ipsdsw0, float solcon,
+    float* __restrict__ pavel, float* __restrict__ tavel, float* __restrict__ delp,
+    float* __restrict__ coldry, float* __restrict__ colmol, float* __restrict__ h2ovmr,
+    float* __restrict__ o3vmr, float* __restrict__ temcol, float* __restrict__ colamt,
+    float* __restrict__ cfrac, float* __restrict__ cliqp, float* __restrict__ reliq,
+    float* __restrict__ cicep, float* __restrict__ reice, float* __restrict__ cdat1,
+    float* __restrict__ cdat2, float* __restrict__ cdat3, float* __restrict__ cdat4,
+    float* __restrict__ tauae, float* __restrict__ ssaae, float* __restrict__ asyae,
+    float* __restrict__ zcf0, float* __restrict__ zcf1,
+    float* __restrict__ cosz1, float* __restrict__ sntz1, float* __restrict__ ssolar,
+    float* __restrict__ albbm, float* __restrict__ albdf, int* __restrict__ ipseed)
+{
+    const int t = blockIdx.x * blockDim.x + threadIdx.x;
+    const int j1 = cstart + t;                        // zero-based day index
+    if (t >= nc || j1 >= *ndayp) return;
+    const int g  = idxday[j1];
+    const int i0 = g % im;
+    const int j0 = g / im;
+    const size_t JMIM = (size_t)jm * im;
+
+    // --- solar geometry and surface albedo (the DO j1 = 1,NDAY block of swrad) ---
+    const float s0fac = solcon / SW_S0;               // s0fac = solcon / s0
+    const float cz = cosz[g];
+    cosz1[t] = cz;
+    sntz1[t] = 1.0f / cz;                             // sntz1 = f_one / cosz(j1)
+    ssolar[t] = s0fac * cz;
+    // albbm(j1,1)=sfcalb(j1,1); albdf(j1,1)=sfcalb(j1,2); albbm(j1,2)=sfcalb(j1,3); albdf(j1,2)=sfcalb(j1,4)
+    albbm[2 * t + 0] = sfcalb[0 * JMIM + g];
+    albdf[2 * t + 0] = sfcalb[1 * JMIM + g];
+    albbm[2 * t + 1] = sfcalb[2 * JMIM + g];
+    albdf[2 * t + 1] = sfcalb[3 * JMIM + g];
+
+    // --- permutation seed (swrad, isubcsw == 1 or 2). Fortran i runs over npts; here it is the
+    //     1-based flat grid point number. Only used when isubcsw > 0. ---
+    if (isubcsw == 1)      ipseed[t] = ipsdsw0 + (g + 1);
+    else if (isubcsw == 2) ipseed[t] = icsdsw[g];
+    else                   ipseed[t] = 0;
+
+    const float tem1 = 100.0f * SW_CON_G;
+    const float tem2 = 1.0e-20f * 1.0e3f * SW_CON_AVGD;
+
+    // --- profile preparation. ivflip==0 reads input top->surface (kk = nlp1-k), ivflip==1 reads
+    //     input surface->top (kk = k). Both are one loop here: kk0 is the zero-based input level. ---
+    for (int k0 = 0; k0 < nlay; ++k0) {
+        const int kk0 = (ivflip == 0) ? (nlay - 1 - k0) : k0;   // zero-based input level
+        const size_t L = (size_t)t * nlay + k0;                  // chunk-scratch index
+
+        float dl;
+        if (ivflip == 0) {
+            pavel[L] = plyr[SW_I4(i0, j0, kk0, 0, nlay, jm, im)];
+            tavel[L] = tlyr[SW_I4(i0, j0, kk0, 0, nlay, jm, im)];
+            dl = plvl[SW_I4(i0, j0, kk0 + 1, 0, nlp1, jm, im)] - plvl[SW_I4(i0, j0, kk0, 0, nlp1, jm, im)];
+        } else {
+            pavel[L] = plyr[SW_I4(i0, j0, k0, 0, nlay, jm, im)];
+            tavel[L] = tlyr[SW_I4(i0, j0, k0, 0, nlay, jm, im)];
+            dl = plvl[SW_I4(i0, j0, k0, 0, nlp1, jm, im)] - plvl[SW_I4(i0, j0, k0 + 1, 0, nlp1, jm, im)];
+        }
+        delp[L] = dl;
+
+        // absorber amounts (NCEP model use: specific humidity and mass mixing ratio of ozone)
+        const float qv = qlyr[SW_I4(i0, j0, kk0, 0, nlay, jm, im)];
+        const float ov = olyr[SW_I4(i0, j0, kk0, 0, nlay, jm, im)];
+        const float h2o = fmaxf(0.0f, qv * SW_AMDW / (1.0f - qv));
+        const float o3  = fmaxf(0.0f, ov * SW_AMDO3);
+        h2ovmr[L] = h2o;
+        o3vmr[L] = o3;
+        const float tem0 = (1.0f - h2o) * SW_CON_AMD + h2o * SW_CON_AMW;
+        const float cd = tem2 * dl / (tem1 * tem0 * (1.0f + h2o));
+        coldry[L] = cd;
+        const float tc = 1.0e-12f * cd;
+        temcol[L] = tc;
+
+        const size_t C = L * SW_MAXGAS;
+        colamt[C + 0] = fmaxf(0.0f, cd * h2o);                                       // h2o
+        colamt[C + 1] = fmaxf(tc, cd * gasvmr[SW_I4(i0, j0, kk0, 0, nlay, jm, im)]); // co2 (gasvmr 1)
+        colamt[C + 2] = fmaxf(0.0f, cd * o3);                                        // o3
+        colmol[L] = cd + colamt[C + 0];
+
+        // rare gases: n2o (gasvmr 2), ch4 (gasvmr 3), o2 (gasvmr 4)
+        if (iswrgas > 0) {
+            colamt[C + 3] = fmaxf(tc, cd * gasvmr[SW_I4(i0, j0, kk0, 1, nlay, jm, im)]);
+            colamt[C + 4] = fmaxf(tc, cd * gasvmr[SW_I4(i0, j0, kk0, 2, nlay, jm, im)]);
+            colamt[C + 5] = fmaxf(tc, cd * gasvmr[SW_I4(i0, j0, kk0, 3, nlay, jm, im)]);
+        } else {
+            colamt[C + 3] = tc;
+            colamt[C + 4] = tc;
+            colamt[C + 5] = tc;
+        }
+
+        // write coalesced plane-major [SW_NBDSW, nlay, nc] directly for spcvrtc.
+        const size_t k_off = (size_t)k0 * (size_t)nc + (size_t)t;
+        const size_t b_str = (size_t)nlay * (size_t)nc;
+        for (int ib = 0; ib < SW_NBDSW; ++ib) {
+            const size_t Q = (size_t)ib * b_str + k_off;
+            tauae[Q] = faersw[SW_I4(i0, j0, kk0, 0 * SW_NBDSW + ib, nlay, jm, im)];
+            ssaae[Q] = faersw[SW_I4(i0, j0, kk0, 1 * SW_NBDSW + ib, nlay, jm, im)];
+            asyae[Q] = faersw[SW_I4(i0, j0, kk0, 2 * SW_NBDSW + ib, nlay, jm, im)];
+        }
+
+        // cloud unpack: prognostic (iswcliq > 0) or diagnostic (iswcliq == 0) layout
+        if (iswcliq > 0) {
+            cfrac[L] = clouds[SW_I4(i0, j0, kk0, 0, nlay, jm, im)];
+            cliqp[L] = clouds[SW_I4(i0, j0, kk0, 1, nlay, jm, im)];
+            reliq[L] = clouds[SW_I4(i0, j0, kk0, 2, nlay, jm, im)];
+            cicep[L] = clouds[SW_I4(i0, j0, kk0, 3, nlay, jm, im)];
+            reice[L] = clouds[SW_I4(i0, j0, kk0, 4, nlay, jm, im)];
+            cdat1[L] = clouds[SW_I4(i0, j0, kk0, 5, nlay, jm, im)];
+            cdat2[L] = clouds[SW_I4(i0, j0, kk0, 6, nlay, jm, im)];
+            cdat3[L] = clouds[SW_I4(i0, j0, kk0, 7, nlay, jm, im)];
+            cdat4[L] = clouds[SW_I4(i0, j0, kk0, 8, nlay, jm, im)];
+        } else {
+            cfrac[L] = clouds[SW_I4(i0, j0, kk0, 0, nlay, jm, im)];
+            cdat1[L] = clouds[SW_I4(i0, j0, kk0, 1, nlay, jm, im)];
+            cdat2[L] = clouds[SW_I4(i0, j0, kk0, 2, nlay, jm, im)];
+            cdat3[L] = clouds[SW_I4(i0, j0, kk0, 3, nlay, jm, im)];
+        }
+    }
+
+    // --- clear-sky view fractions (overlap, iovrsw 0 / 1 / 2) ---
+    float z0 = 1.0f;
+    float z1 = 1.0f;
+    if (iovrsw == 0) {                                // random overlapping
+        for (int k0 = 0; k0 < nlay; ++k0) {
+            z0 = z0 * (1.0f - cfrac[(size_t)t * nlay + k0]);
+        }
+    } else if (iovrsw == 1) {                         // max/ran overlapping
+        for (int k0 = 0; k0 < nlay; ++k0) {
+            const float cf = cfrac[(size_t)t * nlay + k0];
+            if (cf > SW_FTINY) {                      // cloudy layer
+                z1 = fminf(z1, 1.0f - cf);
+            } else if (z1 < 1.0f) {                   // clear layer
+                z0 = z0 * z1;
+                z1 = 1.0f;
+            }
+        }
+        z0 = z0 * z1;
+    } else if (iovrsw == 2) {                         // maximum overlapping
+        for (int k0 = 0; k0 < nlay; ++k0) {
+            z0 = fminf(z0, 1.0f - cfrac[(size_t)t * nlay + k0]);
+        }
+    }
+    // WHERE (zcf0 <= ftiny) zcf0 = 0; WHERE (zcf0 > oneminus) zcf0 = 1; zcf1 = 1 - zcf0
+    if (z0 <= SW_FTINY) z0 = 0.0f;
+    if (z0 > SW_ONEMINUS) z0 = 1.0f;
+    zcf0[t] = z0;
+    zcf1[t] = 1.0f - z0;
+}
+#endif  // NAMGPU_FAST_KERNELS
 
 // ---------------------------------------------------------------------------------------------
 // Heating rate from a net flux profile (the fnet / rfdelp loops of swrad).

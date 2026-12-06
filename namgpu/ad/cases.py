@@ -86,6 +86,7 @@ def synthetic(im: int = 32, jm: int = 32, lm: int = 60, spinup_steps: int = 2, w
         work_dir = tempfile.mkdtemp(prefix="woof-nam-ad-")
     ctx.case_dir = Path(work_dir)
     ctx.case_dir.mkdir(parents=True, exist_ok=True)
+    ctx.no_boundary_files = "the built-in test state"     # drv-consts: no boco.0000 by design, not a defect
 
     with stream:
         for unit in (init_grid_geo, init_grid_consts, drv_loop_limits, drv_consts, drv_spline, drv_exptbl,

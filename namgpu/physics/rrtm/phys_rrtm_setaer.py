@@ -148,8 +148,12 @@ def run_call(prsi, prsl, prslk, tvly, rhlay, slmsk, tracer, xlon, xlat, imax, nl
     One launch per stage; no host sync."""
     stream_scope = stream if stream is not None else contextlib.nullcontext()
 
-    # Fortran 1871-1895: outputs are zeroed first, on every call.
-    _zero(aerosw, aerolw, stream_scope)
+    # Fortran 1871-1895: outputs are zeroed first, on every call; not when the two-stage aerosol optics
+    # (NAMGPU_FAST_MATH=1, phys_rrtm_aer_property) overwrite every element of both.
+    _full_overwrite = (kernels.fast_math() and kernels.LAUNCH_HOOK is None
+                       and iaerflg > 0 and lsswr and lslwr and laswflg and lalwflg)
+    if not _full_overwrite:
+        _zero(aerosw, aerolw, stream_scope)
 
     # Fortran 1962-1969: nothing else runs unless a radiation call is due and aerosols are on.
     if not (lsswr or lslwr) or iaerflg <= 0:

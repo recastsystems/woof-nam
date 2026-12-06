@@ -82,6 +82,12 @@ typedef float real;
 // FP32 maths routines (rule 3)
 // ==========================================================================
 // logf table (Arm optimized-routines, MIT)
+#ifdef NAMGPU_FAST_MATH
+__device__ __forceinline__ float gfk_log(float x) { return logf(x); }
+__device__ __forceinline__ float gfk_exp(float x) { return expf(x); }
+__device__ __forceinline__ float gfk_exp2(float x) { return exp2f(x); }
+__device__ __forceinline__ float gfk_pow(float x, float y) { return powf(x, y); }
+#else  // NAMGPU_FAST_MATH
 __device__ const double GFK_LOGF_INVC[16] = {
     0x1.661ec79f8f3bep+0, 0x1.571ed4aaf883dp+0, 0x1.49539f0f010bp+0,
     0x1.3c995b0b80385p+0, 0x1.30d190c8864a5p+0, 0x1.25e227b0b8eap+0,
@@ -329,6 +335,7 @@ __device__ float gfk_pow(float x, float y)
                       GFK_EXP2F_P0, GFK_EXP2F_P1, GFK_EXP2F_P2,
                       (unsigned long long)sign_bias));
 }
+#endif  // NAMGPU_FAST_MATH
 
 // --------------------------------------------------------------------------
 // FP32 expm1f, our own implementation (SunPro FP32 kernel).  No
@@ -595,6 +602,14 @@ __device__ float gfk_lgamma_pos(float x)
 // --------------------------------------------------------------------------
 __device__ float gfk_gamma_product(float x, float x_eps, int n, float *eps)
 {
+#ifdef NAMGPU_FAST_MATH
+    float x_full = x + x_eps;
+    float ret = x_full;
+    for (int i = 1; i < n; i++)
+        ret = ret * (x_full + (float)i);
+    *eps = 0.0f;
+    return ret;
+#else  // NAMGPU_FAST_MATH
     double x_full = DADD((double)x, (double)x_eps);
     double ret = x_full;
     for (int i = 1; i < n; i++)
@@ -602,6 +617,7 @@ __device__ float gfk_gamma_product(float x, float x_eps, int n, float *eps)
     float fret = __double2float_rn(ret);
     *eps = __double2float_rn(DDIV(DSUB(ret, (double)fret), (double)fret));
     return fret;
+#endif  // NAMGPU_FAST_MATH
 }
 
 // --------------------------------------------------------------------------
@@ -4523,12 +4539,17 @@ extern "C" __global__ void gf_gfdrv_stage(
         qshall[k] = FADD(q2d[k], FMUL(rqvblten[k], dtf));
         // dhdt and omeg: real(8) constants, whole right-hand side in
         // double, one rounding on the store (:416, :471).
+#ifdef NAMGPU_FAST_MATH
+        dhdt[k] = ((float)GFS_CP_D * rthblten[k]) * pi_a[k] + (float)GFS_XLV_D * rqvblten[k];
+        omeg[k] = (-(float)GFS_G_D * rho[k]) * w[k];
+#else  // NAMGPU_FAST_MATH
         dhdt[k] = gfk_d2f_rn(
             DADD(DMUL(DMUL(GFS_CP_D, (double)rthblten[k]),
                       (double)pi_a[k]),
                  DMUL(GFS_XLV_D, (double)rqvblten[k])));
         omeg[k] = gfk_d2f_rn(
             DMUL(DMUL(-GFS_G_D, (double)rho[k]), (double)w[k]));
+#endif  // NAMGPU_FAST_MATH
         if (tn_f[k] < K_TMIN) tn_f[k] = t[k];
         if (qo_f[k] < K_QMIN) qo_f[k] = K_QMIN;
     }

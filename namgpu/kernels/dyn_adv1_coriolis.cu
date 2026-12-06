@@ -113,3 +113,43 @@ extern "C" __global__ void adv1_coriolis(
         pfnwy1[ij3] = pfnw[ip_j] + pfnw[i_jp];
     }
 }
+#ifdef NAMGPU_FAST_MATH
+// Fast path: skips Stage [B] writing 8 full 3-D PF*1 arrays (1.53 GB/step on 12 km);
+// adv1_uv_horiz_fast computes those 2-element sums directly from PFX/PFY/PFNE/PFNW in L1/L2.
+// Also uses register u1d_v/v1d_v directly instead of reloading from global memory.
+extern "C" __global__ void adv1_coriolis_fast(
+    const int IM, const int JM, const int LM,
+    const float dt,
+    const float cfc, const float bfc,
+    const float* __restrict__ u,
+    const float* __restrict__ v,
+    float* __restrict__ up,
+    float* __restrict__ vp,
+    const float* __restrict__ curv,
+    const float* __restrict__ f,
+    float* __restrict__ u1d,
+    float* __restrict__ v1d,
+    float* __restrict__ tcu,
+    float* __restrict__ tcv)
+{
+    POINT_IJL
+    if (i0 >= IM || j0 >= JM || l0 >= LM) return;
+
+    const size_t ij3 = IDX3(i0, j0, l0, IM, JM);
+    const float uc = u[ij3], vc = v[ij3];
+    const float u1 = uc * cfc + up[ij3] * bfc;
+    const float v1 = vc * cfc + vp[ij3] * bfc;
+    u1d[ij3] = u1;
+    v1d[ij3] = v1;
+    up[ij3] = uc;
+    vp[ij3] = vc;
+
+    if (i0 >= 1 && i0 <= IM - 3 && j0 >= 1 && j0 <= JM - 3) {
+        const float crv = curv[j0] * dt;
+        const float fp  = f[IDX2(i0, j0, IM)] * dt;
+        const float fpp = u1 * crv + fp;
+        tcu[ij3] = fpp * v1 + tcu[ij3];
+        tcv[ij3] = -fpp * u1 + tcv[ij3];
+    }
+}
+#endif  // NAMGPU_FAST_MATH
