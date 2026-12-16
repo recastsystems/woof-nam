@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -85,6 +86,30 @@ def _stub(d: Path) -> str:
     g.soundings = s
     sys.modules["gpuwm.soundings"] = s
     return str(p)
+
+
+@pytest.fixture(autouse=True)
+def _soundings_put_back():
+    """_stub stands a store writer in for gpuwm.soundings (and a bare gpuwm where none is installed) through
+    sys.modules; every test of this file puts them back as they were. Breakage it prevents: the stand-in stayed for
+    the rest of the session, and tests/test_columns_view.py, run after this file in the CPU job (where gpuwm is not
+    installed), ran it as gpuwm's rw_soundings and read its 1-byte store (public CI, 16 Dec 2026)."""
+    names = ("gpuwm", "gpuwm.soundings")
+    saved = {n: sys.modules.get(n) for n in names}
+    g = saved["gpuwm"]
+    had = g is not None and hasattr(g, "soundings")
+    old = getattr(g, "soundings", None) if had else None
+    yield
+    for n in names:
+        if saved[n] is None:
+            sys.modules.pop(n, None)
+        else:
+            sys.modules[n] = saved[n]
+    if g is not None:
+        if had:
+            g.soundings = old
+        elif hasattr(g, "soundings"):
+            delattr(g, "soundings")
 
 
 def _left(d: Path) -> list:

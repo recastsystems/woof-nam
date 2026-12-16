@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import subprocess
 from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -102,6 +103,8 @@ def test_the_store_is_the_same_file_from_either_view(tmp_path):
         exe = str(soundings.binary())
     except Exception as e:  # noqa: BLE001 - an install with no renderer
         pytest.skip(f"no rw_soundings here: {e}")
+    if Path(exe).name != "rw_soundings":
+        pytest.skip(f"{exe} stands in for gpuwm's rw_soundings here (another test's stub)")
     src = _frame(tmp_path)
     stores = {}
     for kind, write in (("fast", lambda d: columns._chunk_view(src, d, 2)), ("ref", lambda d: columns._netcdf4_view(src, d))):
