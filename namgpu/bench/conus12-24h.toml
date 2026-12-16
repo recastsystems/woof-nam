@@ -1,0 +1,12 @@
+# The 12 km parent over North America (954 x 835 x 60, the NAM's own grid), 24 h from the NAM analysis of
+# 2024-05-21 00Z with GFS boundaries, hourly history, no maps. docs/benchmarks.md describes the case and the figures.
+name = "conus12-24h"
+title = "12 km parent, North America, 954 x 835 x 60, 24 h from the NAM analysis of 2024-05-21 00Z"
+door = "run"
+grid = [954, 835, 60]
+hours = 24
+case = "2024-05-21_00z"
+card = "one card of 32 GB or more (fit memory path below 64 GB, full path from 64 GB)"
+fetch = "woof-nam fetch --cycle 2024052100 --hours {hours} --case-dir cases/2024-05-21_00z --inputs-only"
+prepare = "{python} -m namgpu.kernels warm"
+run = "woof-nam run --case 2024-05-21_00z --source native --hours {hours} --out {out} --no-maps"

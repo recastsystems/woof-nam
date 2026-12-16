@@ -92,7 +92,7 @@ def read_meta(rset) -> dict:
 # driver-prep's per-call scratch (rrtm_prep:*, not the rrtm_prep:vec:* vectors), the horizontal-diffusion step
 # tables (hdiff_*) and the 30-arcsec terrain read only by init-gwd-orog (gwd_dem, 1.78 GiB).
 TRANSIENT_TABLES = ("rrtm_call:chunkctx", "gwd_dem", "tempo")  # tempo: TEMPO module + device blob, rebuilt on first use
-TRANSIENT_TABLE_PREFIXES = ("rrtm_prep:", "hdiff_")
+TRANSIENT_TABLE_PREFIXES = ("rrtm_prep:", "hdiff_", "rrtm_call:coarse_ctx")  # coarse_ctx: NAMGPU_FAST_MATH=2's radiation context
 TRANSIENT_TABLE_KEEP_PREFIXES = ("rrtm_prep:vec:",)
 TRANSIENT_ATTRS = ("history_fields",)
 # Step-local words of the CUDA step graphs (driver.Driver._run_group_graphed, full memory path) and of the fused

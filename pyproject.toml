@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "recast-woof-nam"
-version = "0.3.2"
+version = "0.3.3"
 description = "GPU port of the NOAA/NCEP NAM (NMMB dynamics + NAM physics) 12 km CONUS parent"
 readme = "README.md"
 license = "Apache-2.0"
@@ -55,7 +55,7 @@ include = ["namgpu*"]
 # Everything a run reads ships in the wheel: kernels, tables and NOAA fix files (data/), the NAM parm
 # files (parm/), the unit list (UNITS.json) and the reused ArWen files (third_party/).
 [tool.setuptools.package-data]
-namgpu = ["kernels/*.cu", "kernels/*.cuh", "data/**/*", "data/*", "parm/*", "parm/ensembles/*", "products/*.tsv", "io/winter_bridge.rs", "UNITS.json", "third_party/**/*", "ad/cuda/*.cuh", "ad/kernels/*/*.cu", "ad/kernels/*/*.cuh", "ad/kernels/*/*.json", "ad/*.json", "ad/tangent/*.cu", "ad/tangent/*.json"]
+namgpu = ["bench/*.toml", "kernels/*.cu", "kernels/*.cuh", "data/**/*", "data/*", "parm/*", "parm/ensembles/*", "products/*.tsv", "io/winter_bridge.rs", "UNITS.json", "third_party/**/*", "ad/cuda/*.cuh", "ad/kernels/*/*.cu", "ad/kernels/*/*.cuh", "ad/kernels/*/*.json", "ad/*.json", "ad/tangent/*.cu", "ad/tangent/*.json"]
 
 [tool.setuptools.exclude-package-data]
 "*" = ["__pycache__/*", "*.pyc"]

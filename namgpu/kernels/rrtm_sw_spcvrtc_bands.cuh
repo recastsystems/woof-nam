@@ -1,5 +1,5 @@
 #ifdef NAMGPU_FAST_MATH
-// rrtm_sw_spcvrtc_bands.cuh, binary32 variant (NAMGPU_FAST_MATH=1, experimental, off by default):
+// rrtm_sw_spcvrtc_bands.cuh, binary32 variant (NAMGPU_FAST_MATH level 1, the default from 0.3.3):
 // SPDX-License-Identifier: Apache-2.0 AND BSD-3-Clause
 // RRTMG radiation: Copyright (c) 2002-2020, Atmospheric and Environmental Research, Inc. (AER).
 // BSD-3-Clause; see NOTICE. NCEP's modifications (NMMB RRTM package, NAM nam.v4.2.11) are US

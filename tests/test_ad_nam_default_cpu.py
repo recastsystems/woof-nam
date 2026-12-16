@@ -9,9 +9,14 @@ from types import SimpleNamespace
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-KDIR = ROOT / "namgpu" / "ad" / "kernels" / "nam_default"
-FWD = ROOT / "namgpu" / "kernels"
+import namgpu
+
+ROOT = Path(__file__).resolve().parents[1]          # the repository (tools/)
+# the package the tests import: the checkout's, or the installed wheel's (tools/card_tests.sh with
+# WOOF_NAM_TEST_INSTALLED=1 runs them from a copy of the repository without namgpu/)
+PKG = Path(namgpu.__file__).resolve().parents[1]
+KDIR = PKG / "namgpu" / "ad" / "kernels" / "nam_default"
+FWD = PKG / "namgpu" / "kernels"
 
 
 def _cfg(**kw):
@@ -29,14 +34,14 @@ def test_every_kernel_file_names_a_forward_file_that_matches_its_sha256():
         head = f.read_text().split("\n", 8)[:6]
         m = re.match(r"// Generated from (namgpu/kernels/\S+)", head[0])
         assert m, f.name
-        src = ROOT / m.group(1)
+        src = PKG / m.group(1)
         want = re.match(r"// Source SHA-256: ([0-9a-f]{64})", head[1]).group(1)
         # the text the compiler reads with NAMGPU_KERNEL_GUARDS off (namgpu.ad refuses to record with it on)
         assert _sha_default(src) == want, f"{f.name}: {src.name} changed"
         for line in head[2:]:
             mh = re.match(r"// Inlined header (namgpu/kernels/\S+) SHA-256: ([0-9a-f]{64})", line)
             if mh:
-                assert _sha_default(ROOT / mh.group(1)) == mh.group(2), f.name
+                assert _sha_default(PKG / mh.group(1)) == mh.group(2), f.name
 
 
 def _sha_default(path):
@@ -146,8 +151,8 @@ def test_short_wave_path_is_live_unless_held_and_both_doors_say_which(monkeypatc
         assert k in suite.HOLDS_NAM_DEFAULT
     assert "holds its short-wave path" in suite.HOLDS_NAM_DEFAULT and "no gradient back" in suite.HOLDS_NAM_DEFAULT
     for door in ("_door_test.py", "_door_sensitivity.py"):
-        assert "print(suite.shortwave_line()" in (ROOT / "namgpu" / "ad" / door).read_text()
-    text = (ROOT / "namgpu" / "ad" / "kernels" / "nam_default.py").read_text()
+        assert "print(suite.shortwave_line()" in (PKG / "namgpu" / "ad" / door).read_text()
+    text = (PKG / "namgpu" / "ad" / "kernels" / "nam_default.py").read_text()
     assert "if not suite_mod.shortwave_live():" in text
     assert "for k in suite_mod.HELD_SHORTWAVE:" in text and "clouds=False" in text
 
@@ -156,7 +161,7 @@ def test_kernels_no_checked_start_launched_are_refused_by_name():
     from namgpu.ad import suite
     assert len(suite.NOT_LAUNCHED) == 13 and set(suite.NOT_LAUNCHED) <= _family_kernels()
     assert sum(v == "BMJ convection" for v in suite.NOT_LAUNCHED.values()) == 4
-    text = (ROOT / "namgpu" / "ad" / "session.py").read_text()
+    text = (PKG / "namgpu" / "ad" / "session.py").read_text()
     assert "suite_mod.NOT_LAUNCHED.get(kernel)" in text and "which no checked start" in text
 
 
@@ -215,7 +220,7 @@ def test_nam_default_is_refused_below_compute_capability_8_9(monkeypatch, capsys
     suite.check_card("nam-default", "86")                      # the gate itself has to be runnable there
     assert "unchecked" in capsys.readouterr().err
     for door in ("_door_test.py", "_door_sensitivity.py", "session.py"):
-        assert "check_card(" in (ROOT / "namgpu" / "ad" / door).read_text()
+        assert "check_card(" in (PKG / "namgpu" / "ad" / door).read_text()
 
 
 def _check_tool():
@@ -283,7 +288,7 @@ def test_short_wave_solver_keeps_the_released_layer_arithmetic():
     """phys_rrtm_sw_spcvrtc_{tl,ad}.cu differentiate the released swc_layer_rt: no form scaled by the table value
     (it made the kernel's own forward part from the released kernel's), and the branch's four clamps go through
     swc_clamp01, which gives an opaque layer the released kernel's constant and no derivative."""
-    released = (ROOT / "namgpu" / "kernels" / "phys_rrtm_sw_spcvrtc.cu").read_text()
+    released = (PKG / "namgpu" / "kernels" / "phys_rrtm_sw_spcvrtc.cu").read_text()
     assert "const float zexp1 = 1.0f / zexm1;" in released and "const float zexp2 = 1.0f / zexm2;" in released
     for mode in ("tl", "ad"):
         text = (KDIR / f"phys_rrtm_sw_spcvrtc_{mode}.cu").read_text()

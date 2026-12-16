@@ -407,6 +407,9 @@ def load(configfile: Path | None = None, npsfile: Path | None = None) -> NamConf
         v = os.environ.get(env, "").strip()
         if v:
             r[key] = v
+    # NAMGPU_FAST_MATH=2: the long-step profile's step and cadences on the 12 km parent row (refused elsewhere)
+    from . import fast_profile  # noqa: PLC0415
+    r = fast_profile.apply(r, configfile or PARM / "nam_configfile")
     npsfile = npsfile or nps_namelist(r)
     pt, ptsgm, levs = parse_nps_coord_levs(npsfile)
     flags = parse_nps_flags(npsfile)

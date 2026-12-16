@@ -70,7 +70,7 @@ PINNED_FMA_DEFINE = "NAMGPU_PINNED_FMA"
 
 def options() -> tuple:
     """The NVRTC options of a forward kernel: OPTIONS and the pinned contractions, plus the guards' define under
-    NAMGPU_KERNEL_GUARDS=1, plus NAMGPU_FAST_KERNELS (default) and NAMGPU_FAST_MATH (opt-in) outside a recorded
+    NAMGPU_KERNEL_GUARDS=1, plus NAMGPU_FAST_KERNELS and NAMGPU_FAST_MATH (both the default) outside a recorded
     step."""
     extra = (f"-D{PINNED_FMA_DEFINE}",)
     if kernel_guards():
@@ -138,16 +138,45 @@ def fast_kernels() -> bool:
     return os.environ.get(FAST_KERNELS_ENV, "").strip() != "0"
 
 
-#: The opt-in switch of the binary32 physics (experimental, off by default): Ferrier-Aligo condensation and
+#: The switch of the binary32 physics, on by default from 0.3.3: Ferrier-Aligo condensation and
 #: deposition, the gravity-wave drag columns, MYJ, BMJ, the T/Q adjustment, the RRTM short-wave two-stream with an
 #: analytic exponential, the long-wave transfer with analytic exponentials and per-column overlap flags, the aerosol
 #: optics in two stages, the radiation driver's powers, the fused Coriolis and horizontal momentum advection, and
 #: the optional schemes' (Grell-Freitas, YSU, the revised surface layer, UGWP orography) binary64 arithmetic made
-#: binary32. Every one of them moves the forecast (README "Speed and memory" gives by how much), so it stays off by
-#: default, NAMGPU_FAST_KERNELS=0 (the proof mode) refuses it by name, and namgpu.ad refuses to record with it on.
-#: Only exactly "1" (surrounding spaces ignored) turns it on.
+#: binary32. Every one of them moves the forecast (README "Speed and memory" gives by how much, and the scores
+#: against observations it became the default on). "0" is the switch back: the run is 0.3.2's default run, word for
+#: word. "1" (surrounding spaces ignored) asks for it; "2" asks for it with the long-step profile of the 12 km parent
+#: (namgpu/fast_profile.py). Any other value is "0". Not set (or empty), a run takes FAST_MATH_DEFAULT, except where
+#: the released words are the point: the proof mode (NAMGPU_FAST_KERNELS=0) and a process namgpu.ad has opened
+#: (select_released_path()). Asked for by name, both refuse it.
+#: FAST_MATH_MEMBERS below is the one list of what each level turns on (README "Speed and memory" lists the same
+#: names; tests/test_fast_profile.py checks both ways).
 FAST_MATH_ENV = "NAMGPU_FAST_MATH"
 FAST_MATH_DEFINE = "NAMGPU_FAST_MATH"
+FAST_MATH_LEVELS = {"1": 1, "2": 2}
+FAST_MATH_DEFAULT = 1
+
+#: Every member of the one fast switch, as (name, level): level 1 is NAMGPU_FAST_MATH=1, level 2 adds the long-step
+#: profile (=2 runs both). A member is named here, in README "Speed and memory" (the line that starts with its
+#: name in backticks), and in the code that reads fast_math() / fast_profile.level(). Each moves the forecast.
+FAST_MATH_MEMBERS = (
+    ("fer-binary32", 1),           # Ferrier-Aligo condensation and deposition in binary32
+    ("gwd-binary32", 1),           # gravity-wave drag columns in binary32, early exit over flat columns
+    ("myj-64-thread", 1),          # MYJ's 64-thread copy (not the released words even without its intrinsics)
+    ("myj-bmj-intrinsics", 1),     # MYJ's and BMJ's exponentials and powers as fast intrinsics
+    ("tqadjust-streamed", 1),      # the T/Q adjustment in one streamed pass
+    ("sw-analytic-exp", 1),        # short-wave two-stream: analytic exponential, per-band surface terms
+    ("lw-analytic-exp", 1),        # long-wave transfer: analytic exponentials, overlap flags once a column
+    ("aerosol-two-stage", 1),      # aerosol optics in two stages
+    ("rad-driver-powers", 1),      # the radiation driver's powers in binary32
+    ("coriolis-uv-fused", 1),      # fused Coriolis and horizontal momentum advection
+    ("optional-schemes-binary32", 1),  # Grell-Freitas, YSU, revised surface layer, UGWP orography in binary32
+    ("long-step", 2),              # 12 km parent: dt 27 3/11 s in place of 25 s
+    ("physics-every-6", 2),        # 12 km parent: turbulence, surface, convection, microphysics every 6 steps
+    ("advection-every-4", 2),      # 12 km parent: tracer and passive advection every 4 steps
+    ("radiation-40min", 2),        # 12 km parent: radiation every 88 steps (40 min)
+    ("radiation-coarse-2x2", 2),   # radiation on every second row and column, heating and fluxes interpolated back
+)
 
 #: The defines whose blocks are written ``#ifdef D`` / ``#else  // D`` / ``#endif  // D`` in the kernel files, so that
 #: default_text() reads the released text with all of them off. FER_NODSS is defined by phys_fer_fer_hires_fast.cu
@@ -155,23 +184,46 @@ FAST_MATH_DEFINE = "NAMGPU_FAST_MATH"
 MARKED_DEFINES = (KERNEL_GUARDS_DEFINE, FAST_KERNELS_DEFINE, FAST_MATH_DEFINE, "FER_NODSS", PINNED_FMA_DEFINE)
 
 
-def _fast_math_set() -> bool:
+#: Set by select_released_path(): the default level is 0 for the rest of this process.
+_RELEASED_PATH = False
+
+
+def select_released_path() -> None:
+    """The default arithmetic of this process is the released one from here on (namgpu.ad's doors call it: their
+    derivatives are of the released step, so the steps they run between the recorded ones must be too). A level asked
+    for by name is not changed; namgpu.ad.suite.check refuses it."""
+    global _RELEASED_PATH
+    _RELEASED_PATH = True
+
+
+def fast_math_asked() -> int | None:
+    """The level NAMGPU_FAST_MATH asks for: 1 or 2 (FAST_MATH_LEVELS), 0 for any other value, None when not set."""
     import os
-    return os.environ.get(FAST_MATH_ENV, "").strip() == "1"
+    v = os.environ.get(FAST_MATH_ENV, "").strip()
+    return FAST_MATH_LEVELS.get(v, 0) if v else None
+
+
+def fast_math_level_set() -> int:
+    """The level in force before the proof mode has its say: the one asked for, else the default of this process."""
+    asked = fast_math_asked()
+    if asked is not None:
+        return asked
+    return 0 if _RELEASED_PATH or not fast_kernels() else FAST_MATH_DEFAULT
 
 
 def fast_math() -> bool:
-    """NAMGPU_FAST_MATH=1 (with the fast kernels on): the experimental binary32 physics, off by default. Callers
-    test ``fast_math() and LAUNCH_HOOK is None``; fast_math_refusal() names the one combination that is refused."""
-    return _fast_math_set() and fast_kernels()
+    """The binary32 physics: level 1 or 2 with the fast kernels on (the default, see FAST_MATH_ENV). Callers test
+    ``fast_math() and LAUNCH_HOOK is None``; fast_math_refusal() names the one combination that is refused."""
+    return fast_math_level_set() > 0 and fast_kernels()
 
 
 def fast_math_refusal() -> str | None:
-    """The one-line reason a run is refused for its fast switches, or None. NAMGPU_FAST_MATH=1 with
+    """The one-line reason a run is refused for its fast switches, or None. NAMGPU_FAST_MATH=1 or 2 asked for with
     NAMGPU_FAST_KERNELS=0: the proof mode runs the released kernels, and the binary32 physics is not them."""
-    if _fast_math_set() and not fast_kernels():
-        return (f"{FAST_MATH_ENV}=1 with {FAST_KERNELS_ENV}=0: {FAST_KERNELS_ENV}=0 is the proof mode (the released "
-                f"kernels) and {FAST_MATH_ENV}=1 changes the forecast; unset one of them")
+    lv = fast_math_asked()
+    if lv and not fast_kernels():
+        return (f"{FAST_MATH_ENV}={lv} with {FAST_KERNELS_ENV}=0: {FAST_KERNELS_ENV}=0 is the proof mode (the released "
+                f"kernels) and {FAST_MATH_ENV}={lv} changes the forecast; unset one of them")
     return None
 
 
@@ -229,8 +281,8 @@ def card_pair(index: str | None = None) -> tuple[str, tuple]:
     return (cc if cc.isdigit() else ""), tuple(nvrtc.getVersion())
 
 
-#: The NVRTC versions the identity runs of this release were measured under (README "Speed and memory": the default
-#: and the proof mode NAMGPU_FAST_KERNELS=0 against published 0.3.1). Under another NVRTC (the [torch] extra installs
+#: The NVRTC versions the identity runs were measured under (README "Speed and memory": NAMGPU_FAST_MATH=0 and the
+#: proof mode NAMGPU_FAST_KERNELS=0 against published 0.3.1). Under another NVRTC (the [torch] extra installs
 #: the CUDA 13.2 wheels) nothing was measured: `woof-nam doctor` and a proof-mode run say so. THE BREAKAGE: 0.3.2's
 #: proof mode ran the released BMJ column, whose words NVRTC 13.5's ptxas changed (another FMA contraction choice in
 #: two-product differences), while the README claimed the same words with no NVRTC named.
@@ -243,7 +295,7 @@ def identity_note(nvrtc_version) -> str | None:
     if len(nv) < 2 or nv in IDENTITY_NVRTC:
         return None
     seen = " and ".join(IDENTITY_NVRTC.values())
-    return (f"NVRTC {nv[0]}.{nv[1]}: the default's and the proof mode's (NAMGPU_FAST_KERNELS=0) words were measured "
+    return (f"NVRTC {nv[0]}.{nv[1]}: the words of NAMGPU_FAST_MATH=0 and of the proof mode (NAMGPU_FAST_KERNELS=0) were measured "
             f"equal to published 0.3.1 under NVRTC {seen} only; under this NVRTC they were not checked and may "
             f"differ (the [torch] extra installs the CUDA 13.2 wheels)")
 

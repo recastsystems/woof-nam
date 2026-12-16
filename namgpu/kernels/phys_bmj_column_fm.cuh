@@ -1,4 +1,4 @@
-// phys_bmj_column_fm.cuh: the fast copy of phys_bmj_column.cuh (the work arrays shared after the cloud-top exit). With the fast kernels (the default) it has the released arithmetic and writes the released words; with NAMGPU_FAST_MATH=1 (experimental, off by default; namgpu.kernels.fast_math) the exponentials and powers are fast intrinsics, which moves the forecast. phys_bmj_column.cuh is what NAMGPU_FAST_KERNELS=0 and namgpu.ad compile.
+// phys_bmj_column_fm.cuh: the fast copy of phys_bmj_column.cuh (the work arrays shared after the cloud-top exit). With the fast kernels (the default) it has the released arithmetic and writes the released words; with NAMGPU_FAST_MATH level 1 (the default from 0.3.3; namgpu.kernels.fast_math) the exponentials and powers are fast intrinsics, which moves the forecast. phys_bmj_column.cuh is what NAMGPU_FAST_KERNELS=0 and namgpu.ad compile.
 #ifdef NAMGPU_FAST_MATH
 #define BMJ_EXN(p, cap) exp2f((cap) * __log2f(__fdividef(1.e5f, (p))))
 #define BMJ_POWF(b, e)  exp2f((e) * __log2f(b))

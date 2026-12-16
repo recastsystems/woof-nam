@@ -88,6 +88,32 @@ def test_resolution_flags_56_are_grid_relative():
     assert 56 & init_grib2_decode.GRID_RELATIVE_UV_BIT and not (0x30 & init_grib2_decode.GRID_RELATIVE_UV_BIT)
 
 
+def _native_row(resflags, read=True, dcp=(0, 2, 2)):
+    return {"gdt": 32769, "scan": 0x40 if read else 0x00, "shape": 6, "dcp": dcp, "resflags": resflags,
+            "nx": 954, "ny": 835, "lat1": "-45.036" if read else "0", "lon1": "299.961" if read else "0",
+            "dx": "0.126" if read else "0", "dy": "0.108" if read else "0"}
+
+
+def test_the_native_start_takes_its_grid_relative_winds():
+    # The NAM analysis (bgrd3d00, 2025-03-14 12Z) as gpuwm 3.0.16 inventories it: template 3.32769 read, winds
+    # grid-relative (0x38), which the native start places as they lie on its own rotated grid. Before the fix this
+    # was refused ("mark this wind as grid-relative"), and every native start failed on gpuwm 3.0.16.
+    from namgpu.init import init_grib2_decode as d
+    d._check_row("UGRD@1", _native_row(0x38), (954, 835))
+    d._check_row("VGRD@1", _native_row(0x38, dcp=(0, 2, 3)), (954, 835))
+    # as gpuwm 3.0.15 inventories it: the template not read, every field 0: the flags are not judged
+    d._check_row("UGRD@1", _native_row(0x00, read=False), (954, 835))
+    # an earth-relative wind on the rotated grid would be placed unturned: refused by name
+    try:
+        d._check_row("UGRD@1", _native_row(0x30), (954, 835))
+    except ValueError as e:
+        assert "earth-relative" in str(e)
+    else:
+        raise AssertionError("an earth-relative wind on GDT 32769 was not refused")
+    # a record that is not a wind is never judged by its flags
+    d._check_row("TMP@1", _native_row(0x30, dcp=(0, 0, 0)), (954, 835))
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

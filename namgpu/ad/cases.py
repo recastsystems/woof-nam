@@ -55,6 +55,8 @@ def _config(im: int, jm: int, lm: int, suite: str = "covered"):
 def synthetic(im: int = 32, jm: int = 32, lm: int = 60, spinup_steps: int = 2, work_dir=None,
               suite: str = "covered"):
     """``(ctx, driver)`` of the analytic test state after ``spinup_steps`` steps (see the module text)."""
+    from namgpu import kernels as _kernels  # noqa: PLC0415
+    _kernels.select_released_path()        # the steps run here are the ones the derivatives are of
     import cupy as cp  # noqa: PLC0415
     import numpy as np  # noqa: PLC0415
     from namgpu import grid as gridmod, state as statemod  # noqa: PLC0415
@@ -210,6 +212,8 @@ def from_restart(run_dir, restart: str | None = None, configfile=None, work_dir=
     The restart records the configfile but not ``NAMGPU_CONFIG_SET``: set it as it was for the run (the
     covered suite is ``namgpu.ad.suite.CONFIG_SET``); a run in another suite is refused by name.
     """
+    from namgpu import kernels as _kernels  # noqa: PLC0415
+    _kernels.select_released_path()        # the steps run here are the ones the derivatives are of
     import cupy as cp  # noqa: PLC0415
     from namgpu import restart as rstmod  # noqa: PLC0415
     rset = restart_set(run_dir, restart)

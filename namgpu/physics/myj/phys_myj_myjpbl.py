@@ -36,9 +36,10 @@ import numpy as np
 from namgpu import kernels
 
 UNIT = "phys_myj_myjpbl"
-#: the binary32 copy under NAMGPU_FAST_MATH=1 only (kernels/phys_myj_myjpbl_fm.cu, 64-thread columns). Even compiled
-#: without its intrinsics it does not write the released words on every card (RTX 4090: the 700 km nest and the 12 km
-#: BMJ nest on the full path moved; RTX 5070 Ti: the 3 km nest on the fit path did not), so it is never the default.
+#: the binary32 copy under NAMGPU_FAST_MATH (level 1, the default from 0.3.3; kernels/phys_myj_myjpbl_fm.cu, 64-thread
+#: columns). Even compiled without its intrinsics it does not write the released words on every card (RTX 4090: the 700 km
+#: nest and the 12 km BMJ nest on the full path moved; RTX 5070 Ti: the 3 km nest on the fit path did not), so it runs
+#: with the binary32 physics and never under NAMGPU_FAST_MATH=0.
 UNIT_FAST_MATH = "phys_myj_myjpbl_fm"
 KERNEL = "phys_myj_myjpbl_column"
 MAXL = 64           # MYJ_MAXL in kernels/phys_myj_myjpbl.cu

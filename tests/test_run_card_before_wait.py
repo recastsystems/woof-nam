@@ -7,7 +7,8 @@ release_card, so the finished forecast kept its card memory (and on our box lane
 while the follower's writer needed that card. Only the maps exit gave the card back. Freeing the pool alone still left
 4,082 MiB (the CUDA context, its modules, the local-memory reservation), so the wait runs in a re-exec of the process,
 as the maps do. CPU only: the history drain, the writer shutdown, the card release, the receipt write, the re-exec and
-the wait are stand-ins that record their order."""
+the wait are stand-ins that record their order. Every exit first puts the last history frames on disk and times it
+(history_drain_s, before the receipt), so the drain inside the card release finds nothing left."""
 import json
 import sys
 import tempfile
@@ -63,7 +64,7 @@ def _names(calls):
 
 def test_no_maps_exit_releases_before_the_wait():
     rc, calls = _exit(no_maps=True, error=None)
-    assert _names(calls) == ["drain", "shutdown", "release", "exec-wait"], calls
+    assert _names(calls) == ["drain", "drain", "shutdown", "release", "exec-wait"], calls
     assert calls[-1][1] and calls[-1][1]["card_used_gib_after"] == 0.4 and calls[-1][1]["at"], \
         "the receipt the follower reads must record the release"
     assert calls[-1][2] == 0 and rc == "exec"
@@ -71,18 +72,18 @@ def test_no_maps_exit_releases_before_the_wait():
 
 def test_failed_forecast_exit_releases_before_the_wait():
     rc, calls = _exit(no_maps=False, error="OutOfMemoryError: stand-in")
-    assert _names(calls) == ["drain", "shutdown", "release", "exec-wait"], calls
+    assert _names(calls) == ["drain", "drain", "shutdown", "release", "exec-wait"], calls
     assert calls[-1][2] == 1, "the wait-only tail must return the forecast's failure"
 
 
 def test_maps_exit_still_releases_before_the_maps():
     rc, calls = _exit(no_maps=False, error=None)
-    assert rc == "exec" and _names(calls) == ["drain", "shutdown", "release", "exec-maps"], calls
+    assert rc == "exec" and _names(calls) == ["drain", "drain", "shutdown", "release", "exec-maps"], calls
 
 
 def test_no_follower_no_maps_writes_the_receipt_and_returns():
     rc, calls = _exit(no_maps=True, error=None, waits=False)
-    assert _names(calls) == ["wait"] and rc == 0, calls
+    assert _names(calls) == ["drain", "wait"] and rc == 0, calls
 
 
 def test_wait_only_tail_waits_with_the_forecasts_code():

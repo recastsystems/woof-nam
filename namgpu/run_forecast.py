@@ -656,6 +656,11 @@ def main(argv=None):
             raise SystemExit(f"woof-nam run --products: {e}") from None
     from namgpu import domains
     domains.select(a.domain, a.source)
+    from namgpu import fast_profile
+    why = fast_profile.refusal(cards=a.cards, start=a.start,
+                               moving=a.move_from is not None or a.follow_control is not None)
+    if why:
+        raise SystemExit(f"woof-nam run: refused: {why}")
     try:
         sched = output_schedule(a)
     except ValueError as e:
@@ -703,6 +708,10 @@ def main(argv=None):
             # gate goes with it; the several-card door has no gate (its ranks never claim the card).
             _start_products(a.out if a.out.is_absolute() else paths.work_root() / a.out, a.products,
                             gate=a.cards == 1)
+    if columns_follower_wanted(a):
+        # the store of each hour written beside the forecast (namgpu/io/columns.py, follow); the tail writes the rest
+        from namgpu.io import columns as _colmod
+        _colmod.start_follower(a.out if a.out.is_absolute() else paths.work_root() / a.out)
     if a.cards > 1 and "NAMGPU_RANK" not in os.environ:
         if domains.current().get("managed_init") and not a.managed_init and a.init_from is None:
             a.managed_init = True       # the domain row: its initial state is bigger than one card
@@ -726,6 +735,17 @@ def main(argv=None):
     out.mkdir(parents=True, exist_ok=True)
     cfg = config.load()
     config.start_filter(cfg, a.source, a.filter)          # TDFI off for a native NAM start unless --filter on
+    why = fast_profile.refusal(filter_method=int(cfg.filter_method))
+    if why:
+        raise SystemExit(f"woof-nam run: refused: {why}")
+    if resume_meta is not None and resume_meta.get("dt") is not None \
+            and abs(float(resume_meta["dt"]) - float(cfg.dt)) > 1e-9:
+        # a set's hour is its step count times the dt it was written with: stepped at another dt, the run's hours,
+        # history times and boundary times would all be wrong
+        raise SystemExit(f"woof-nam run: refused: the restart set {a.resume.name} was written at dt "
+                         f"{float(resume_meta['dt']):g} s and this run steps {float(cfg.dt):g} s "
+                         f"({fast_profile.kernels.FAST_MATH_ENV}=2 sets its own step): resume it with the switches it "
+                         "was written with")
     write_step_file(out, cfg)
     g = gridmod.build(cfg)
     multi = rank_setup(g) if "NAMGPU_RANK" in os.environ else None   # several cards: this process is one rank
@@ -985,10 +1005,16 @@ def main(argv=None):
     rd.__enter__()
 
     hours_log = []
+    card_high = [0]
 
     def log(msg):
         hours_log.append(msg)
         print(msg, flush=True)
+        try:                                   # the card's used memory at each hour line (all processes on it)
+            free_b, total_b = cp.cuda.Device().mem_info
+            card_high[0] = max(card_high[0], total_b - free_b)
+        except Exception:  # noqa: BLE001
+            pass
 
     t1 = time.perf_counter()
     spin_exec = None
@@ -1105,6 +1131,7 @@ def main(argv=None):
     rec["pool"] = devmem.stats()            # allocator, live/reserved bytes and their high-water marks
     devmem.card_end()                       # the step loop is over: the GRIB2 follower no longer waits for it
     rec["card_used_gib"] = round((lambda m: (m[1] - m[0]) / 2**30)(cp.cuda.Device().mem_info), 1)
+    rec["card_used_high_gib"] = round(card_high[0] / 2**30, 2) if card_high[0] else None
     print("end stats", json.dumps(sx), "nonfinite", bad, flush=True)
     rd.__exit__(None, None, None)
     if multi is None:
@@ -1158,6 +1185,21 @@ def exit_one_card(a, ctx, out: Path, rec: dict, bad) -> int:
     its follower gives the card back first (hand_back_card), and the re-exec leaves no CUDA context in the process:
     freeing the pool alone still left 4,082 MiB of this process on the card for the whole wait (the context, its
     modules and the step loop's local-memory reservation; follow-4's 24 h warm run, fol4/evidence/Wfix-wait-smi.txt)."""
+    # the last history frames on disk, timed (the forecast and its output end there), and the run's record for
+    # `woof-nam bench report`: package, card, switches, the history it wrote (namgpu.bench.run_record)
+    from namgpu.io.io_history import drain as _drain
+    td = time.perf_counter()
+    try:
+        _drain(ctx)
+    except Exception as e:  # noqa: BLE001
+        rec["error"] = rec.get("error") or f"history write: {type(e).__name__}: {e}"
+        print("RUN ERROR", rec["error"], flush=True)
+    rec["history_drain_s"] = round(time.perf_counter() - td, 2)
+    try:
+        from namgpu import bench as _bench
+        rec["bench"] = _bench.run_record(out)
+    except Exception as e:  # noqa: BLE001  (the record is a report aid; a run never fails for it)
+        rec["bench"] = {"error": f"{type(e).__name__}: {e}"}
     maps = not a.no_maps and rec["error"] is None
     waits = _waits_for_follower(a)
     if maps or waits:
@@ -1592,6 +1634,14 @@ def missing_case_folder(a, start) -> None:
                      f"{cyc:%Y%m%d%H}{f' --lead {lead}' if lead else ''} --hours {hours} --case-dir {cdir}{src}")
 
 
+def columns_follower_wanted(a) -> bool:
+    """The run starts the column follower: one card, maps and columns on (only that tail writes the store), not a
+    rank or a maps-only tail, and NAMGPU_COLUMNS_FOLLOW not 0."""
+    from namgpu.io import columns as colmod
+    return (getattr(a, "cards", 1) == 1 and not getattr(a, "no_maps", False) and not getattr(a, "no_columns", False)
+            and not getattr(a, "maps_only", False) and "NAMGPU_RANK" not in os.environ and colmod.follow_on())
+
+
 def maps_only(case: str, out: Path, case_dir: Path | None = None, columns: bool = True, wait: bool = True,
               stall_s: float = 900.0, maps: bool = True) -> int:
     """Post-run maps in a process with no CUDA context: render every history frame of <out> not yet drawn
@@ -1602,6 +1652,9 @@ def maps_only(case: str, out: Path, case_dir: Path | None = None, columns: bool 
 
     rp = out / "forecast-receipt.json"
     rec = json.loads(rp.read_text())
+    if not maps or not columns:
+        from namgpu.io import columns as _colmod
+        _colmod.stop_follower(out, wait_s=60.0)          # a follower this run started (none: nothing to do)
     if not maps:
         return products_finish(out, int(rec.get("exit_code") or 0), wait=wait, stall_s=stall_s)
     from namgpu.io import io_maps
@@ -1621,9 +1674,9 @@ def maps_only(case: str, out: Path, case_dir: Path | None = None, columns: bool 
     if columns:
         from namgpu.io import columns as colmod
         try:
-            res = colmod.write(colmod.frames_of([out]), out / "columns")
+            res = colmod.finish(out, out / "columns")
             rec["columns"] = {"files": len(res["files"]) - res["failed"], "failed": res["failed"],
-                              "seconds": res["seconds"], "dir": str(out / "columns"),
+                              "seconds": res["seconds"], "dir": str(out / "columns"), "followed": res["followed"],
                               "errors": [r.get("error") for r in res["files"] if r["rc"]][:3]}
             _stage(rec, "columns", res["seconds"], res["parallelism"])
             print(f"columns {rec['columns']['files']} files in {res['seconds']} s -> {out / 'columns'}", flush=True)

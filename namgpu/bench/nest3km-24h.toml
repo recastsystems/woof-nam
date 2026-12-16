@@ -1,0 +1,13 @@
+# A 3 km nest over the central US (328 x 330 x 60, 1148 x 989 km centred on 41.5N 94W), 24 h from GFS 2024-05-21
+# 00Z, hourly history, no maps. The nest door fetches, builds its static fields and compiles the kernels itself and
+# times each stage in <out>/nest-receipt.json; prepare below is the kernel cache warmed apart.
+name = "nest3km-24h"
+title = "3 km nest, central US, 328 x 330 x 60, 24 h from GFS 2024-05-21 00Z"
+door = "nest"
+grid = [328, 330, 60]
+hours = 24
+case = "2024-05-21_00z"
+card = "one card of 8 GB or more"
+fetch = ""
+prepare = "{python} -m namgpu.kernels warm"
+run = "woof-nam nest --center 41.5N,94W --size-km 1148 --size-y-km 989 --res-km 3 --source gfs --start 2024052100 --hours {hours} --out {out} --no-sheets --no-maps --write 1h"

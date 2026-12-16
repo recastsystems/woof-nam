@@ -1,11 +1,11 @@
-"""The fast switches of 0.3.2. CPU only.
+"""The fast switches. CPU only.
 
 NAMGPU_FAST_KERNELS: on by default (the paths that write the released words); exactly "0" runs the released kernels.
-NAMGPU_FAST_MATH: the experimental binary32 physics, off by default; exactly "1" turns it on, refused with
-NAMGPU_FAST_KERNELS=0 (the proof mode) and by namgpu.ad.
+NAMGPU_FAST_MATH: the binary32 physics, on by default from 0.3.3; "0" is the switch back to 0.3.2's default words. Not
+asked for, it gives way to the proof mode (NAMGPU_FAST_KERNELS=0) and to namgpu.ad; asked for, both refuse it.
 
-What it prevents: a binary32 path reached from the default (a user who sets nothing gets a moved forecast), the proof
-mode quietly running binary32 code, a binary32 kernel block compiled under the define of the identical paths, a Python
+What it prevents: the switch back leaving a binary32 path on, the proof mode or an adjoint's forward steps quietly
+running binary32 code, a binary32 kernel block compiled under the define of the identical paths, a Python
 caller and its kernel taking different switches (a launch shape of 128 threads into a kernel bounded at 64), and a
 recording that meets a kernel with no adjoint.
 """
@@ -44,16 +44,56 @@ _COND = re.compile(r"^\s*#\s*(?:ifdef|ifndef|if\s+defined)\s*\(?\s*(NAMGPU_FAST_
 def env(monkeypatch):
     for k in ("NAMGPU_FAST_KERNELS", "NAMGPU_FAST_MATH", "NAMGPU_KERNEL_GUARDS"):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.delenv("NAMGPU_RANK", raising=False)
     monkeypatch.setattr(kernels, "LAUNCH_HOOK", None)
+    monkeypatch.setattr(kernels, "_RELEASED_PATH", False)
     return monkeypatch
 
 
 def test_defaults(env):
     assert kernels.fast_kernels() is True
-    assert kernels.fast_math() is False
+    assert kernels.fast_math() is True and kernels.fast_math_level_set() == 1 and kernels.fast_math_asked() is None
     assert kernels.fast_math_refusal() is None
     opts = kernels.options()
+    assert "-DNAMGPU_FAST_KERNELS" in opts and "-DNAMGPU_FAST_MATH" in opts
+
+
+def test_the_switch_back_is_the_released_arithmetic(env):
+    """NAMGPU_FAST_MATH=0: 0.3.2's default, the fast kernels without the binary32 define."""
+    env.setenv("NAMGPU_FAST_MATH", "0")
+    assert kernels.fast_math() is False and kernels.fast_kernels() is True
+    opts = kernels.options()
     assert "-DNAMGPU_FAST_KERNELS" in opts and "-DNAMGPU_FAST_MATH" not in opts
+
+
+def test_the_proof_mode_takes_the_released_arithmetic_unasked(env):
+    env.setenv("NAMGPU_FAST_KERNELS", "0")
+    assert kernels.fast_math_level_set() == 0 and kernels.fast_math_refusal() is None
+    kernels.check_fast_switches()
+
+
+def test_a_rank_of_a_several_card_run_takes_the_default(env):
+    """Every rank of --cards N runs the arithmetic of one card, so N cards give one card's words."""
+    env.setenv("NAMGPU_RANK", "1")
+    assert kernels.fast_math() is True and kernels.fast_math_level_set() == 1
+
+
+def test_an_adjoint_door_takes_the_released_arithmetic_for_its_process(env):
+    """Its forward steps between the recorded ones (no launch hook) must be the step the derivatives are of."""
+    assert kernels.fast_math() is True
+    kernels.select_released_path()
+    assert kernels.fast_math() is False and not any("FAST_MATH" in o for o in kernels.options())
+
+
+@pytest.mark.parametrize("name", ["synthetic", "from_restart"])
+def test_the_adjoint_cases_select_it_before_they_step(name):
+    """The cases the adjoint doors build (a synthetic state's spin-up steps, a restart set's) run before the suite
+    check does."""
+    import inspect
+
+    from namgpu.ad import cases
+    src = inspect.getsource(getattr(cases, name))
+    assert src.index("select_released_path()") < src.index("Driver(ctx)")
 
 
 @pytest.mark.parametrize("value,on", [("0", False), (" 0 ", False), ("1", True), ("", True), ("false", True)])
@@ -62,7 +102,8 @@ def test_fast_kernels_reader(env, value, on):
     assert kernels.fast_kernels() is on
 
 
-@pytest.mark.parametrize("value,on", [("1", True), (" 1", True), ("0", False), ("true", False), ("yes", False)])
+@pytest.mark.parametrize("value,on", [("1", True), (" 1", True), ("", True), ("0", False), ("true", False),
+                                      ("yes", False)])
 def test_fast_math_reader(env, value, on):
     env.setenv("NAMGPU_FAST_MATH", value)
     assert kernels.fast_math() is on
@@ -114,6 +155,12 @@ def test_adjoint_refuses_fast_math(env):
     ctx = SimpleNamespace(cfg=SimpleNamespace(), st=None, parent_run=None, filter_active=False)
     with pytest.raises(suite.UnsupportedSuite, match="NAMGPU_FAST_MATH=1"):
         suite.check(ctx)
+    # not asked for: no refusal, and the process is on the released arithmetic from here on
+    env.delenv("NAMGPU_FAST_MATH")
+    env.setattr(kernels, "_RELEASED_PATH", False)
+    assert kernels.fast_math() is True
+    suite.check(ctx)
+    assert kernels.fast_math() is False
 
 
 @pytest.mark.parametrize("name", FAST_MATH_KERNELS)
@@ -144,14 +191,14 @@ def test_binary32_copies_and_their_callers():
     """MYJ and BMJ fast are whole copies (the released files stay as 0.3.1 has them, the adjoint pins them), launched
     in 64-thread columns, the bound their text declares, never while namgpu.ad records. BMJ's runs with the fast
     kernels (its fast intrinsics sit in NAMGPU_FAST_MATH blocks; without the define it writes the released words).
-    MYJ's runs under NAMGPU_FAST_MATH=1 only: without its intrinsics it still moved the forecast on an RTX 4090."""
+    MYJ's runs under NAMGPU_FAST_MATH only: without its intrinsics it still moved the forecast on an RTX 4090."""
     for fm, py, released, unit, gate in (
             ("phys_myj_myjpbl_fm.cu", "physics/myj/phys_myj_myjpbl.py", "phys_myj_myjpbl.cu", "UNIT_FAST_MATH",
              "kernels.fast_math() and kernels.LAUNCH_HOOK is None"),
             ("phys_bmj_bmjdrv_fm.cu", "physics/bmj/phys_bmj_bmjdrv.py", "phys_bmj_bmjdrv.cu", "UNIT_FAST",
              "kernels.fast_kernels() and kernels.LAUNCH_HOOK is None")):
         text = (KDIR / fm).read_text()
-        assert "__launch_bounds__(64, 1)" in text and "NAMGPU_FAST_MATH=1" in text.splitlines()[0], fm
+        assert "__launch_bounds__(64, 1)" in text and "NAMGPU_FAST_MATH" in text.splitlines()[0], fm
         assert "__launch_bounds__" not in (KDIR / released).read_text(), released
         src = (PKG / py).read_text()
         assert f'{unit} = "{fm[:-3]}"' in src, py

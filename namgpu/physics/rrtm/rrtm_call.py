@@ -254,6 +254,17 @@ def _chunk_ctx(ctx, rows):
 
 
 def run(ctx, args: dict, *, stamp=None, rows: int | None = None, sw: bool = True) -> None:
+    """One radiation call. Under NAMGPU_FAST_MATH=2 (fast_profile.rad_coarse() > 1) the chain runs on the coarse
+    column grid (coarse_rad); otherwise on the grid itself, as released."""
+    from namgpu import fast_profile  # noqa: PLC0415
+    stride = fast_profile.rad_coarse()
+    if stride > 1 and not getattr(ctx.st, "_is_coarse_rad", False):
+        from namgpu.physics.rrtm import coarse_rad  # noqa: PLC0415
+        return coarse_rad.run_coarse(ctx, args, _run_grid, stride=stride, stamp=stamp, rows=rows, sw=sw)
+    return _run_grid(ctx, args, stamp=stamp, rows=rows, sw=sw)
+
+
+def _run_grid(ctx, args: dict, *, stamp=None, rows: int | None = None, sw: bool = True) -> None:
     """sw=False is a test-harness knob only (tools/run_rrtm_real.py --lw-only): it skips grrad-sw and says
     so in ctx.tables['rrtm_call_flags']; the forecast path always runs SW on SW steps."""
     cfg = ctx.cfg

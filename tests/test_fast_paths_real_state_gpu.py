@@ -98,7 +98,8 @@ def _step(tmp_path, tag, env):
 
 @pytest.mark.parametrize("path", ["fit", "full"])
 def test_default_is_the_released_kernels_word_for_word(tmp_path, path):
-    fast = _step(tmp_path, f"fast-{path}", {"NAMGPU_MEMORY_PATH": path})
+    """The fast kernels (with NAMGPU_FAST_MATH=0, the released arithmetic) against the released kernels."""
+    fast = _step(tmp_path, f"fast-{path}", {"NAMGPU_MEMORY_PATH": path, "NAMGPU_FAST_MATH": "0"})
     ref = _step(tmp_path, f"ref-{path}", {"NAMGPU_MEMORY_PATH": path, "NAMGPU_FAST_KERNELS": "0"})
     assert fast["ntimestep"] == ref["ntimestep"]
     print(f"{path}: steps {ref['start']} to {ref['ntimestep']}, radiation steps {ref['radiation_steps']}")
@@ -112,7 +113,11 @@ def test_default_is_the_released_kernels_word_for_word(tmp_path, path):
 def test_fast_math_moves_the_state_and_stays_finite(tmp_path):
     import numpy as np
     fm = _step(tmp_path, "fm-full", {"NAMGPU_MEMORY_PATH": "full", "NAMGPU_FAST_MATH": "1"})
-    ref = _step(tmp_path, "ref-full", {"NAMGPU_MEMORY_PATH": "full"})
+    ref = _step(tmp_path, "ref-full", {"NAMGPU_MEMORY_PATH": "full", "NAMGPU_FAST_MATH": "0"})
+    default = _step(tmp_path, "default-full", {"NAMGPU_MEMORY_PATH": "full"})
+    # with nothing set a run takes level 1 (0.3.3): the default's state is level 1's, word for word
+    assert sorted(default["fields"]) == sorted(fm["fields"])
+    assert [n for n in fm["fields"] if default["fields"][n]["sha"] != fm["fields"][n]["sha"]] == []
     assert all(f["finite"] for f in fm["fields"].values()), [n for n, f in fm["fields"].items() if not f["finite"]]
     rows = []
     for n in ("T", "Q", "U", "V", "W", "PD", "CW"):

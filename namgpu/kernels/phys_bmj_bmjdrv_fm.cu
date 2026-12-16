@@ -1,4 +1,4 @@
-// phys_bmj_bmjdrv_fm.cu: the fast copy of phys_bmj_bmjdrv.cu (64-thread columns; tendencies written only for convecting columns, the rest left as the driver zeroed them). With the fast kernels (the default) its column (phys_bmj_column_fm.cuh) has the released arithmetic; with NAMGPU_FAST_MATH=1 (experimental, off by default; namgpu.kernels.fast_math) fast intrinsics, which moves the forecast. phys_bmj_bmjdrv.cu is what NAMGPU_FAST_KERNELS=0 and namgpu.ad compile.
+// phys_bmj_bmjdrv_fm.cu: the fast copy of phys_bmj_bmjdrv.cu (64-thread columns; tendencies written only for convecting columns, the rest left as the driver zeroed them). With the fast kernels (the default) its column (phys_bmj_column_fm.cuh) has the released arithmetic; with NAMGPU_FAST_MATH level 1 (the default from 0.3.3; namgpu.kernels.fast_math) fast intrinsics, which moves the forecast. phys_bmj_bmjdrv.cu is what NAMGPU_FAST_KERNELS=0 and namgpu.ad compile.
 // WOOF-NAM unit phys-bmj-bmjdrv: BMJDRV per-column setup, BMJ call, tendencies and precipitation out.
 //
 // NOTICE: NOAA/NCEP NMMB source (US government work, no licence file in the NAM clone).

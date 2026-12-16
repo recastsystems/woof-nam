@@ -36,6 +36,9 @@ COMMANDS = {
               "fire-weather nests NCEP ran beside it, with their GRIB2 files, on every card of one machine"),
     "run": ("namgpu.run_forecast",
             "run one forecast: hourly history, maps and a timing receipt"),
+    "bench": ("namgpu.bench",
+              "the benchmark recipes that ship with the package (list, show, run) and the report of a run's "
+              "figures from its own receipts (docs/benchmarks.md)"),
     "ensemble": ("namgpu.ensemble",
                  "run a named member roster (parm/ensembles/*.json): one forecast per member, its physics keys, "
                  "source member and soil factor, over one or more cards"),

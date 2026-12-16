@@ -146,6 +146,17 @@ def _select(rows, selector, name):
     return hits[0]
 
 
+def _template_read(row) -> bool:
+    """Whether the inventory read the record's grid template: gpuwm 3.0.15 and before wrote 0 for the first
+    point and the spacing of a template 3.32769 record (and 0x00 for its scan mode and flags); 3.0.16 reads them."""
+    def num(k):
+        try:
+            return float(row.get(k) or 0)
+        except ValueError:
+            return 0.0
+    return any(num(k) != 0.0 for k in ("lat1", "lon1", "dx", "dy"))
+
+
 def _check_row(name, row, expect_shape):
     """Refusals decided from the inventory alone (before any decode)."""
     if row["gdt"] not in SUPPORTED_GDT:
@@ -158,9 +169,14 @@ def _check_row(name, row, expect_shape):
         if row["shape"] != GDT32769_SHAPE_OF_EARTH:
             raise ValueError(f"{name}: shape_of_earth {row['shape']} on GDT 32769; this unit's "
                              f"rotated-grid handling was measured on code {GDT32769_SHAPE_OF_EARTH}")
-        if row["dcp"] in WIND_COMPONENTS and row["resflags"] & GRID_RELATIVE_UV_BIT:
+        # The native start places these winds as they lie on its own rotated grid, so they must be relative to
+        # that grid: NCEP's native analysis files carry flags 0x38 (56), grid-relative. An earth-relative wind
+        # would be placed unturned and be wrong. gpuwm 3.0.15 and before did not read template 3.32769 (first
+        # point, spacing, scan mode and flags all 0), so their inventory's flags say nothing and are not judged.
+        if (row["dcp"] in WIND_COMPONENTS and _template_read(row)
+                and not row["resflags"] & GRID_RELATIVE_UV_BIT):
             raise ValueError(f"{name}: resolution flags 0x{row['resflags']:02x} mark this wind as "
-                             f"grid-relative; it would be placed unrotated and be wrong")
+                             f"earth-relative; placed as it lies on the rotated grid it would be wrong")
     if expect_shape is not None and (row["nx"], row["ny"]) != (int(expect_shape[0]), int(expect_shape[1])):
         raise ValueError(f"{name}: record grid {row['nx']}x{row['ny']} differs from the configured "
                          f"{expect_shape[0]}x{expect_shape[1]}")
@@ -169,8 +185,8 @@ def _check_row(name, row, expect_shape):
 def _storage_scan(row):
     """Scan mode the gather applies to a record, with the NAM rotated-grid convention.
 
-    GDT 3.32769 (NAM, Arakawa E grid) records are stored south to north in j, as NMMB writes them,
-    although the inventory reports scan 0x00 (north to south) for them. Evidence: the NLAT record of
+    GDT 3.32769 (NAM, Arakawa E grid) records are stored south to north in j, as NMMB writes them; gpuwm
+    3.0.16's inventory reports their scan 0x40, 3.0.15's reported 0x00 (it did not read the template). Evidence: the NLAT record of
     the bgrd3d00 analysis (2025-03-14 12Z, cases/*/raw/nam) matches the NMMB H-point geometry
     (init-grid-geo) only with j reversed when the 0x00 flag is honoured, to within the packing
     precision of the record. So the j flag is forced to +j for this GDT; the i flag is honoured.
