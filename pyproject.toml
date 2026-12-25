@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "recast-woof-nam"
-version = "0.3.3"
+version = "0.3.4"
 description = "GPU port of the NOAA/NCEP NAM (NMMB dynamics + NAM physics) 12 km CONUS parent"
 readme = "README.md"
 license = "Apache-2.0"
@@ -17,8 +17,8 @@ dependencies = [
     "scipy",
     "netCDF4",
     "Pillow",
-    "gpuwm>=3.0.7,<3.1",   # the ArWen schemes the physics options run (RUC, MYNN, RRTMGP, RRTMG, GF, New Tiedtke, YSU, Noah-MP);
-    # 3.0.7 for gpuwm.ad (the adjoint's tape, checkpoint schedule and checks); <3.1 because namgpu.ad replays
+    "gpuwm>=3.0.7,<3.2",   # the ArWen schemes the physics options run (RUC, MYNN, RRTMGP, RRTMG, GF, New Tiedtke, YSU, Noah-MP);
+    # 3.0.7 for gpuwm.ad (the adjoint's tape, checkpoint schedule and checks); <3.2 because namgpu.ad replays
     # gpuwm.core.rrtmgp's internal radiation functions and checks the replay word for word
     # NCCL for --cards N (the halo exchange): CuPy loads libnccl.so.2 from this wheel. Without it every several-card
     # run stopped at its first rank (cupy.cuda.nccl has no get_unique_id), on a WOOF box image too (suite proof box)
@@ -39,7 +39,7 @@ Repository = "https://github.com/recastsystems/woof-nam"
 # TEMPO in the NMMB microphysics slot (NAMGPU_MP=tempo) runs gpuwm-hex's column kernel and tables
 modern = ["gpuwm-hex>=0.5.0"]
 # gpuwm's PyTorch front (gpuwm.ad.torch, experimental) on CUDA 13: PyTorch and the gpuwm that carries the front
-torch = ["gpuwm[torch]>=3.0.9,<3.1"]
+torch = ["gpuwm[torch]>=3.0.9,<3.2"]
 
 [project.scripts]
 woof-nam = "namgpu.cli:main"

@@ -147,7 +147,7 @@ def require_gpuwm_ad() -> None:
         import gpuwm.ad.tape  # noqa: F401,PLC0415
     except ImportError:
         raise RuntimeError("namgpu.ad needs gpuwm 3.0.7 or later (its gpuwm.ad library): "
-                           "pip install -U 'gpuwm>=3.0.7,<3.1'") from None
+                           "pip install -U 'gpuwm>=3.0.7,<3.2'") from None
 
 
 def _registries():

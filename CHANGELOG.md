@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- Changed: installs beside gpuwm 3.1. The requirement is now `gpuwm>=3.0.7,<3.2`; 0.3.3 asked for a gpuwm below 3.1, so pip kept gpuwm at 3.0.19. The model code is that of 0.3.3.
+
 ## 0.3.3
 
 - Changed: fast arithmetic is the default: level 1 of `NAMGPU_FAST_MATH` (binary32 physics and fast intrinsics; README "Speed and memory" lists the members) runs with nothing set. `NAMGPU_FAST_MATH=0` is the one switch back, and the run is then 0.3.2's default run word for word (the 12 km parent to +6 h: 0 of 6,340,059,950 words differ). The proof mode (`NAMGPU_FAST_KERNELS=0`) and the adjoint doors take the released arithmetic without being asked; asked for by name, both refuse it. The 12 km parent (954 x 835 x 60) from the NAM analysis of 2024-05-21 00Z to +24 h on a 32 GB card of compute capability 12.0 (fit memory path, gpuwm 3.0.15): the steps took 520.6 s against 600.9 s with 0.3.2 (warm step 138.3 against 159.0 ms, 13 % less). Against observations the two forecasts score alike: ASOS 2 m temperature RMSE 2.417 K against 2.416 K, dewpoint 2.701 K against 2.701 K, 10 m wind 1.971 m/s against 1.972 m/s (means of the 24 hourly leads, about 2,200 stations); Stage IV 24 h precipitation ETS 0.481, 0.529 and 0.363 against 0.482, 0.530 and 0.362 at 1, 10 and 25 mm; the domain means of 2 m temperature and dewpoint at +24 h move by under 0.002 K.

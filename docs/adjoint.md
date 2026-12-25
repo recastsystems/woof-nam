@@ -233,7 +233,7 @@ the fewest recomputed steps for that many states).
 
 gpuwm's PyTorch front (`gpuwm.ad.torch`) drives the WOOF-NAM step under `torch.autograd`: the forward is the
 engine's own steps and the backward is `namgpu.ad.Adjoint`, for the covered suite (the NAM suite is refused as at
-the two doors). It needs PyTorch and gpuwm 3.0.9 or newer, below 3.1, on CUDA 13; the extra `torch` installs them.
+the two doors). It needs PyTorch and gpuwm 3.0.9 or newer, below 3.2, on CUDA 13; the extra `torch` installs them.
 Nothing of PyTorch is imported unless the front asks for the `woof-nam` engine, so a forecast, and the two doors,
 run as before.
 

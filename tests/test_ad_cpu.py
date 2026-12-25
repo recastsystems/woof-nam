@@ -317,7 +317,7 @@ def test_torch_front_entry_point_names_the_adapter_and_imports_nothing_heavy():
     if py:
         assert '[project.entry-points."gpuwm.ad.torch_engines"]' in py
         assert 'woof-nam = "namgpu.ad.torch_adapter:adapter"' in py
-        assert 'torch = ["gpuwm[torch]>=3.0.9,<3.1"]' in py
+        assert 'torch = ["gpuwm[torch]>=3.0.9,<3.2"]' in py
     env = dict(os.environ)
     if os.environ.get("WOOF_NAM_TEST_INSTALLED") != "1":
         env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
