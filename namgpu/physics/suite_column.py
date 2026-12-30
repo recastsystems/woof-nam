@@ -14,7 +14,8 @@ applies its turbulence increments before its microphysics the same way.
 
 Tiles. The 12 km grid is 796,590 columns. ArWen's MYNN keeps ~67 KB of per-call work arrays per column in the
 seam state's scratch dict; equal-size tiles (NAMGPU_SUITE_TILE columns, default 100,000) share the first tile's
-work arrays (NAMGPU_SUITE_SHARE=0 turns it off), so that memory is one tile's, not the domain's. What a scheme
+work arrays (NAMGPU_SUITE_SHARE=0 turns it off), so that memory is one tile's, not the domain's. A last tile that is
+shorter is filled up to that size with copies of its last column, whose results are dropped (fill). What a scheme
 keeps between calls (soil, snow, qke, radiation rates, TEMPO aerosols, accumulators) lives in the driver fields
 and tendencies, per tile.
 
@@ -23,6 +24,12 @@ Surface hand-back (each call, to the NMMB names the history and products read): 
 TH10/Q10, TSKIN, THS, PBLH, USTAR, TWBS, QWBS, SNO, SI, SNOWC, Z0, RLWIN, RSWIN, ALBEDO, EPSR; precipitation into
 PREC, ACPREC, ACPREC_TOT (m), SR, ACSNOW; REFL_10CM (TEMPO's own) on the call before each history write.
 CW/F_ICE/F_RAIN are kept as the condensate total and fractions, so history and post read the TEMPO species.
+
+Restarts. The object itself cannot be pickled, so a restart set leaves it out; what it keeps between calls goes into the
+set as plain arrays (export_state, ctx.tables[STATE]) and a resumed run builds the object from them. THE BREAKAGE THIS
+PREVENTS (0.3.4, found 30 Dec 2026): a run resumed with hrrrv5 built it again from the start's four soil layers with no
+turbulence, and set the aerosols and the droplet, rain and ice numbers anew: 30 min later the boundary layer height was up
+to 543 m and the composite reflectivity up to 52 dBZ away from the run that was not stopped.
 
 Not in the TDFI: while the filter runs (ctx.filter_active) the unit does nothing (adiabatic filter), because
 the filter rewinds the NMMB state but not the schemes' own column state.
@@ -36,6 +43,9 @@ from datetime import datetime
 import numpy as np
 
 UNIT_ID = "phys-column-suite"
+STATE = "suite_column_state"      # ctx.tables key of the suite's own state in a restart set
+STATE_FORMAT = 1
+MOVED = "suite_column_moved"       # ctx.tables key: the state of a moving nest's last window, and by how much it moved
 G = np.float32(9.80665)
 KAPPA = np.float32(287.04 / 1004.6)
 RUC_DEPTHS = np.array([0.0, 0.01, 0.04, 0.10, 0.30, 0.60, 1.00, 1.60, 3.00])   # m, WRF RUC soil levels
@@ -80,10 +90,26 @@ def to_ruc(noah, top=None, deep=None):
     return out
 
 
+def fill(x, a, b, width):
+    """Columns a..b of the last axis, contiguous, filled up to `width` with copies of the last one. The physics is
+    column by column, so the copies change no other column. Until 0.3.5 a shorter last tile ran at its own size and so
+    kept a second set of work arrays: 95,524 columns in tiles of 31,842 needed over 9 GiB, in equal tiles 7.4."""
+    if type(x).__module__.split(".")[0] == "cupy":
+        import cupy as xp  # noqa: PLC0415
+    else:
+        xp = np
+    y = x[..., a:b]
+    if b - a < width:
+        y = xp.concatenate([y, xp.repeat(y[..., -1:], width - (b - a), axis=-1)], axis=-1)
+    return xp.ascontiguousarray(y)
+
+
 class SuiteColumn:
     """Built on the first call; one per run (ctx.tables['suite_column'])."""
 
-    def __init__(self, ctx):
+    def __init__(self, ctx, state=None, moved=None):
+        """`state`: what export_state gave, from a restart set; None on a fresh start. `moved`: what hand_over left for the
+        new window of a moving nest; the ground both windows hold goes on with it, the rest starts here (_settle)."""
         import cupy as cp
         from gpuwm.core import mpas_column_suite as seam
         from namgpu.physics import suites
@@ -109,10 +135,14 @@ class SuiteColumn:
         tile = int(os.environ.get("NAMGPU_SUITE_TILE", "100000"))
         nt = max(1, -(-self.N // tile))
         size = -(-self.N // nt)
+        if state is not None:
+            size = int(state["tile_columns"])       # each tile's state is stored as it ran
         self.tiles = [(a, min(self.N, a + size)) for a in range(0, self.N, size)]
         self.share = os.environ.get("NAMGPU_SUITE_SHARE", "1") != "0"
+        self.size = size
         self.receipt["tiles"] = {"count": len(self.tiles), "columns": size, "shared_work": self.share}
-        # ---- per-column inputs the seams are built from (host, once, at the first call) ----
+        # ---- per-column inputs the seams are built from (host, once, at the first call; a resumed run takes the ones
+        # its set holds, since the state they were read from has moved on) ----
         def flat(a):
             return cp.asnumpy(a).reshape(-1)
         lat = np.degrees(flat(st["GLAT"])).astype(np.float32)
@@ -122,10 +152,54 @@ class SuiteColumn:
         dxh = np.asarray(g.dxh, np.float64)[:, None] * np.ones((1, self.im))
         area = (dxh * float(g.dyh)).reshape(-1)
         dxc = np.sqrt(area).astype(np.float32)
+        self.moved = moved
+        if state is None:
+            self.inputs = self._start_inputs(flat, lat, lon)
+            if moved is not None:
+                self.new, self.kept_new, self.kept_old = _shared_columns(self.jm, self.im, *moved["shift"])
+                _lay_over(self.inputs, moved["held"]["inputs"], self.kept_new, self.kept_old)
+        else:
+            self.inputs = state["inputs"]
+            self.receipt.update(state["receipt"])
+        self.water, surf, stats = (self.inputs[k] for k in ("water", "surface", "statics"))
+        zi = np.asarray(self._nominal_interfaces(), np.float64)
+        start = ctx.start if isinstance(ctx.start, datetime) else datetime(2000, 1, 1)
+        self.seams = []
+        shared = None
+        for a, b in self.tiles:
+            w = self.width(a, b)
+            s = seam.run_mpas_column_physics(
+                physics=self.sel, n_levels=self.nz, n_columns=w, dt=self.dt,
+                radiation_seconds=self.rad_s, surface_pbl_seconds=self.dt, start_time=start,
+                latitude_deg=fill(lat, a, b, w), longitude_deg=fill(lon, a, b, w), terrain_height_m=fill(hgt, a, b, w),
+                z_interface_nominal_m=zi, p_top_pa=float(g.pt), dx_m=float(np.median(dxc)),
+                dx_column_m=fill(dxc, a, b, w), cell_area_m2=fill(area, a, b, w),
+                surface={k: fill(v, a, b, w) for k, v in surf.items()},
+                statics={k: fill(v, a, b, w) for k, v in stats.items()})
+            if self.share and shared is not None:
+                s._state._scratch = _SharedScratch(shared, s._state._scratch)
+            self.seams.append(s)
+            if shared is None:
+                shared = s._state._scratch      # the first tile fills it on its first call
+        self.species = self.seams[0].species
+        self.receipt["species"] = list(self.species)
+        indx = ctx.tables.get("indx") or {}
+        wstart = int(indx.get("INDX_WATER_START", 4))
+        self.extra = {n: wstart - 1 + p - 1 for n, p in EXTRA_SLOT.items() if n in self.species}
+        self.first = state is None
+        self.calls = 0
+        if state is not None:
+            for s, held in zip(self.seams, state["seams"]):
+                s.restore_state(held)
+            self.calls = int(state["calls"])
+        self.receipt["build_s"] = round(time.time() - t0, 1)
+
+    def _start_inputs(self, flat, lat, lon) -> dict:
+        """Surface, soil and terrain statistics of every column, from the start's fields."""
+        ctx, st, cp, g = self.ctx, self.ctx.st, self.cp, self.ctx.grid
         sm = flat(st["SM"])
         sice = flat(st["SICE"])
         water = (sm > 0.5) & (sice < 0.5)
-        self.water = water
         tsk = flat(st["TSKIN"]).astype(np.float32)
         tg = flat(st["TG"]).astype(np.float32)
         surf = dict(
@@ -164,36 +238,23 @@ class SuiteColumn:
             for k, v in enumerate(oro.VARIABLES):
                 stats[v.upper().replace("VAR2D", "VAR")] = np.ascontiguousarray(a20[k], np.float32).reshape(-1)
             self.receipt["gsl_small_scale"] = f"init_ugwp_oro ({oro.METHOD}): large + small scale, 20 statistics"
-        zi = np.asarray(self._nominal_interfaces(), np.float64)
-        start = ctx.start if isinstance(ctx.start, datetime) else datetime(2000, 1, 1)
-        self.seams = []
-        shared = None
-        size0 = self.tiles[0][1] - self.tiles[0][0]
-        for a, b in self.tiles:
-            sl = slice(a, b)
-            s = seam.run_mpas_column_physics(
-                physics=self.sel, n_levels=self.nz, n_columns=b - a, dt=self.dt,
-                radiation_seconds=self.rad_s, surface_pbl_seconds=self.dt, start_time=start,
-                latitude_deg=lat[sl], longitude_deg=lon[sl], terrain_height_m=hgt[sl],
-                z_interface_nominal_m=zi, p_top_pa=float(g.pt), dx_m=float(np.median(dxc)),
-                dx_column_m=dxc[sl], cell_area_m2=area[sl],
-                surface={k: (v[:, sl] if v.ndim == 2 else v[sl]) for k, v in surf.items()},
-                statics={k: v[sl] for k, v in stats.items()})
-            if self.share and shared is not None and (b - a) == size0:
-                s._state._scratch = _SharedScratch(shared, s._state._scratch)
-            self.seams.append(s)
-            if shared is None:
-                shared = s._state._scratch      # the first tile fills it on its first call
-        self.species = self.seams[0].species
-        self.receipt["species"] = list(self.species)
-        indx = ctx.tables.get("indx") or {}
-        wstart = int(indx.get("INDX_WATER_START", 4))
-        self.extra = {n: wstart - 1 + p - 1 for n, p in EXTRA_SLOT.items() if n in self.species}
-        self.first = True
-        self.calls = 0
-        self.receipt["build_s"] = round(time.time() - t0, 1)
+        return {"water": water, "surface": surf, "statics": stats}
+
+    # ------------------------------------------------------------------ restarts
+    def export_state(self) -> dict:
+        """What the suite keeps between calls, as arrays and plain values: each tile's ArWen state (the driver's fields
+        and held tendencies, soil, snow, turbulence, radiation rates, clocks), and the inputs its seams were built from.
+        The arrays are the live ones on the card: the set's writer copies them in stream order, as the rest of the state."""
+        return {"format": STATE_FORMAT, "suite": self.name, "selection": dict(self.sel), "columns": self.N,
+                "tile_columns": self.size, "calls": self.calls, "inputs": self.inputs,
+                "receipt": {k: v for k, v in self.receipt.items() if k not in ("suite", "selection", "tiles", "build_s")},
+                "seams": [_live_state(s) for s in self.seams]}
 
     # ------------------------------------------------------------------ helpers
+    def width(self, a, b):
+        """The columns tile a..b runs with: every tile the first one's size when they share its work arrays."""
+        return self.size if self.share else b - a
+
     def _hrrr_soil(self, surf, path, lat, lon, notland, tsk):
         """Every land point inside HRRR's grid takes HRRR's own nine-level TSOIL/SOILW (bilinear over HRRR land
         neighbours; level 0 stays the model skin), moisture capped at the RUC porosity of the point's class; with
@@ -241,19 +302,27 @@ class SuiteColumn:
 
     def _first_contact(self, col):
         """Species from the start's condensate (CW, F_ICE, F_RAIN), numbers from the masses with Thompson's own
-        relations, aerosols from the Thompson-Eidhammer monthly climatology (the file WRF and RRFS read). Once."""
+        relations, aerosols from the Thompson-Eidhammer monthly climatology (the file WRF and RRFS read). Once; after a
+        move of the nest for the new ground alone."""
         cp, st = self.cp, self.ctx.st
+        new = None if self.moved is None else cp.asarray(self.new)
+
+        def put(to, what):
+            to[...] = what if new is None else cp.where(new, what, to)
         from gpuwm.ingest import wif_climatology as wif
         from gpuwm.ingest.handover_numbers import _thompson_number_per_kg as num
         f = self._flat3
         cw, fi, fr = f(st["CW"][::-1]), f(st["F_ICE"][::-1]), f(st["F_RAIN"][::-1])
-        have = float(cp.abs(cp.stack([col.qc, col.qr, col.qi, col.qs, col.qg])).max())
+        have = cp.abs(cp.stack([f(x) for x in (col.qc, col.qr, col.qi, col.qs, col.qg)]))
+        have = float((have if new is None else have * new).max())
         self.receipt["start_species_max"] = have
-        if have == 0.0:
+        if have == 0.0 or (self.moved or {}).get("from_cw"):
             liq = cw * (1.0 - fi)
-            f(col.qc)[...] = liq * (1.0 - fr)
-            f(col.qr)[...] = liq * fr
-            f(col.qs)[...] = cw * fi
+            put(f(col.qc), liq * (1.0 - fr))
+            put(f(col.qr), liq * fr)
+            put(f(col.qs), cw * fi)
+            for x in (col.qi, col.qg) if new is not None else ():
+                put(f(x), cp.float32(0.0))
             self.receipt["species_from"] = "the start's CW, F_ICE, F_RAIN"
         res = wif.acquire_wif_climatology(requested_by="woof-nam hrrrv5 suite (TEMPO aerosols)")
         clim = wif.load_wif_climatology(res.path)
@@ -265,7 +334,7 @@ class SuiteColumn:
         w, wrec = wif.wif_fields_for_grid(clim, latd, lond, self.ctx.start.strftime("%Y-%m-%d_%H:%M:%S"), pb, phb)
         self.receipt["aerosol_ingest"] = {k: wrec.get(k) for k in ("schema", "engine", "temporal")}
         for n in ("nwfa", "nifa"):
-            self._tracer(self.extra[n])[...] = cp.asarray(np.asarray(w[n], np.float32).reshape(self.nz, self.N))
+            put(self._tracer(self.extra[n]), cp.asarray(np.asarray(w[n], np.float32).reshape(self.nz, self.N)))
         got = float(self.ctx.st["TRACERS"][self.extra["nwfa"]].max())
         if not got > 0.0:
             raise RuntimeError("phys-column-suite: DEFECT: the nwfa climatology did not reach TRACERS (view is a copy); "
@@ -275,12 +344,12 @@ class SuiteColumn:
         t = cp.asnumpy(col.th / col.pii)
         for mass, number, kind in ((col.qr, col.nr, "rain"), (col.qi, col.ni, "ice")):
             q = cp.asnumpy(mass)
-            number[...] = cp.asarray(np.where(q > 1e-12, num(kind, q, rho, t), 0.0).astype(np.float32))
+            put(f(number), f(cp.asarray(np.where(q > 1e-12, num(kind, q, rho, t), 0.0).astype(np.float32))))
         qc = cp.asnumpy(col.qc)
         nwfa = cp.asnumpy(self._tracer(self.extra["nwfa"])).reshape(qc.shape)
         xl = np.broadcast_to(np.where(self.water, 2.0, 1.0).astype(np.float32).reshape(qc.shape[1:]), qc.shape)
         nc = np.where(qc > 1e-12, num("cloud", qc, rho, t, nwfa=nwfa, xland=xl), 0.0).astype(np.float32)
-        self._tracer(self.extra["nc"])[...] = cp.asarray(nc.reshape(self.nz, self.N))
+        put(self._tracer(self.extra["nc"]), cp.asarray(nc.reshape(self.nz, self.N)))
 
     def _views(self, col):
         f = self._flat3
@@ -292,6 +361,9 @@ class SuiteColumn:
     def _hist_due(self) -> bool:
         """True in the physics call that comes last before the next history write (it fills the reflectivity)."""
         c, n = self.ctx.cfg, int(self.ctx.ntimestep)
+        own = getattr(self.ctx, "own_frames", None)      # a moving nest's own frames (nest/live_move.py)
+        if own is not None and own(n, int(c.nphs)):
+            return True
         sch = getattr(self.ctx, "outputs", None)
         if sch is not None:                      # the output schedule (namgpu/outputs.py), as driver._due("history")
             nxt = sch.next_due(n)
@@ -310,7 +382,9 @@ class SuiteColumn:
         pii, u, v = f(col.pii), f(col.u), f(col.v)
         rho_d = 1.0 / f(col.alt)
         spc = self._views(col)
-        dt = np.float32(self.dt)
+        inp = (th, u, v, p, p8w, z8w, w8w, rho_d, pii)
+        if self.moved is not None:
+            self._settle(inp, spc)
         refl_due = self._hist_due()
         rain = cp.zeros(self.N, cp.float32)
         sr = cp.zeros(self.N, cp.float32)
@@ -318,49 +392,23 @@ class SuiteColumn:
         crain = cp.zeros(self.N, cp.float32)
         refl = cp.full((self.nz, self.N), -35.0, cp.float32) if refl_due else None
         for (a, b), s in zip(self.tiles, self.seams):
-            sl = (slice(None), slice(a, b))
-            # The seam takes C-contiguous (nz, ncol) arrays: a column tile of an (nz, N) view is strided, and the
-            # TRACERS views run top-down, so each tile works on contiguous copies that go back after phase 2.
-            tc = cp.ascontiguousarray
-            th_t, u_t, v_t = tc(th[sl]), tc(u[sl]), tc(v[sl])
-            p_t, p8_t, z_t, w_t, r_t, pi_t = (tc(x[sl]) for x in (p, p8w, z8w, w8w, rho_d, pii))
-            sp = {n: tc(x[sl]) for n, x in spc.items()}
-            drv = s._driver
-            rc0 = getattr(drv, "rainc", None)
-            rc0 = None if rc0 is None else rc0.reshape(-1).copy()
-            t1 = s.run_phase1(dt=self.dt, u=u_t, v=v_t, theta=th_t, pressure=p_t,
-                              pressure_interface=p8_t, z_interface=z_t, w=w_t, rho_dry=r_t,
-                              species=sp, exner=pi_t)
-            rc1 = getattr(drv, "rainc", None)
-            if rc1 is not None:                 # cumulus (GF) rain this call, mm: the bucket's change
-                crain[a:b] = rc1.reshape(-1) - (rc0 if rc0 is not None else 0.0)
-            th_t += dt * t1.dtheta
-            u_t += dt * t1.du
-            v_t += dt * t1.dv
-            for n, r in (("qv", t1.dqv), ("qc", t1.dqc), ("qr", t1.dqr), ("qi", t1.dqi), ("qs", t1.dqs),
-                         ("qg", t1.dqg)):
-                if n in sp:
-                    sp[n] += dt * r
-            for n, r in (t1.scalar_rates or {}).items():
-                sp[n] += dt * r
-            for n in sp:
-                cp.maximum(sp[n], 0.0, out=sp[n])
-            self._surface(s, a, b)
-            rec = s.run_phase2(theta=th_t, pressure=p_t, z_interface=z_t, w=w_t, rho_dry=r_t,
-                               species=sp, refl_10cm_due=refl_due)
-            th[sl] = th_t
-            u[sl] = u_t
-            v[sl] = v_t
+            sl, n_ = (slice(None), slice(a, b)), b - a
+            th_t, u_t, v_t, sp, rec, rc = self._tile(s, a, b, inp, spc, refl_due)
+            if rc is not None:
+                crain[a:b] = rc[:n_]
+            th[sl] = th_t[:, :n_]
+            u[sl] = u_t[:, :n_]
+            v[sl] = v_t[:, :n_]
             for n, x in sp.items():
-                spc[n][sl] = x
-            rain[a:b] = rec["rainncv"]
+                spc[n][sl] = x[:, :n_]
+            rain[a:b] = rec["rainncv"].reshape(-1)[:n_]
             if "sr" in rec:
-                sr[a:b] = rec["sr"]
+                sr[a:b] = rec["sr"].reshape(-1)[:n_]
             for k in ("snowncv", "graupelncv"):
                 if k in rec:
-                    snowp[a:b] += rec[k]
+                    snowp[a:b] += rec[k].reshape(-1)[:n_]
             if refl_due:
-                refl[:, a:b] = rec["refl_10cm"]
+                refl[:, a:b] = rec["refl_10cm"][:, :n_]
         col.scatter()
         self._condensate(spc)
         self._precip(rain + crain, sr, snowp, crain)
@@ -376,17 +424,84 @@ class SuiteColumn:
             print(f"phys-column-suite: call {self.calls} (step {self.ctx.ntimestep}): pool used "
                   f"{mp.used_bytes() / 2**30:.2f} GiB, held {mp.total_bytes() / 2**30:.2f} GiB", flush=True)
 
+    def _tile(self, s, a, b, inp, spc, refl_due, show=True):
+        """One call of the suite for the columns a..b, on copies: (theta, u, v, species, phase 2's record, cumulus rain)."""
+        cp, dt = self.cp, np.float32(self.dt)
+        # The seam takes C-contiguous (nz, ncol) arrays: a column tile of an (nz, N) view is strided, and the
+        # TRACERS views run top-down, so each tile works on contiguous copies that go back after phase 2.
+        w_ = self.width(a, b)                    # a short last tile: its own columns, filled up to w_
+        th_t, u_t, v_t, p_t, p8_t, z_t, w_t, r_t, pi_t = (fill(x, a, b, w_) for x in inp)
+        sp = {n: fill(x, a, b, w_) for n, x in spc.items()}
+        drv = s._driver
+        rc0 = getattr(drv, "rainc", None)
+        rc0 = None if rc0 is None else rc0.reshape(-1).copy()
+        t1 = s.run_phase1(dt=self.dt, u=u_t, v=v_t, theta=th_t, pressure=p_t,
+                          pressure_interface=p8_t, z_interface=z_t, w=w_t, rho_dry=r_t,
+                          species=sp, exner=pi_t)
+        rc = getattr(drv, "rainc", None)
+        if rc is not None:                      # cumulus (GF) rain this call, mm: the bucket's change
+            rc = rc.reshape(-1) - (rc0 if rc0 is not None else 0.0)
+        th_t += dt * t1.dtheta
+        u_t += dt * t1.du
+        v_t += dt * t1.dv
+        for n, r in (("qv", t1.dqv), ("qc", t1.dqc), ("qr", t1.dqr), ("qi", t1.dqi), ("qs", t1.dqs),
+                     ("qg", t1.dqg)):
+            if n in sp:
+                sp[n] += dt * r
+        for n, r in (t1.scalar_rates or {}).items():
+            sp[n] += dt * r
+        for n in sp:
+            cp.maximum(sp[n], 0.0, out=sp[n])
+        if show:
+            self._surface(s, a, b)
+        rec = s.run_phase2(theta=th_t, pressure=p_t, z_interface=z_t, w=w_t, rho_dry=r_t,
+                           species=sp, refl_10cm_due=refl_due)
+        return th_t, u_t, v_t, sp, rec, rc
+
+    def _settle(self, inp, spc):
+        """After a move of the nest, before the first call in the new window. The new ground has one call to itself, on
+        copies of the air, so that it has its radiation, surface fluxes and turbulence; then every column both windows hold
+        gets the state it had in the old one, word for word, and the clocks (steps, radiation) are the old window's. Until
+        0.3.5 the whole window started anew at each move: soil, snow, turbulence, aerosols and numbers."""
+        held = self.moved["held"]
+        if len(self.tiles) == 1:        # the one tile of a whole window is the window's own arrays, which this call must not move
+            inp, spc = tuple(x.copy() for x in inp[:3]) + tuple(inp[3:]), {n: x.copy() for n, x in spc.items()}
+        for (a, b), s in zip(self.tiles, self.seams):
+            # the first call of a domain that starts at this hour: its radiation has the sun of now, not the run's start
+            s._step_index = int(held["seams"][0]["scalars"]["step_index"])
+            s._state.domain_start_offset = float(np.float64(s._step_index) * np.float64(s._dt))
+            self._tile(s, a, b, inp, spc, False, show=False)
+            s._state.domain_start_offset = 0.0
+        olds = [(a, min(self.N, a + int(held["tile_columns"]))) for a in range(0, self.N, int(held["tile_columns"]))]
+        lives = [_live_state(s) for s in self.seams]
+        for k in sorted(set().union(*(x["arrays"] for x in held["seams"]), *(x["arrays"] for x in lives))):
+            _carry_array(k, [x["arrays"].get(k) for x in lives], self.tiles, [x["arrays"].get(k) for x in held["seams"]],
+                         olds, int(held["tile_columns"]), self.size, self.kept_new, self.kept_old)
+        for i, (s, live) in enumerate(zip(self.seams, lives)):
+            s._restart_manifest = dict          # the arrays are in place: the clocks and counts alone
+            try:
+                s.restore_state({**live, "arrays": {}, "scalars": held["seams"][min(i, len(olds) - 1)]["scalars"]})
+            finally:
+                del s._restart_manifest
+        self.calls = int(held["calls"])
+        said = _carried_check(self, held, olds)
+        self.receipt["moved"] = said
+        print(f"phys-column-suite: the nest moved by {self.moved['shift']} cells (rows, columns): {said['kept_columns']} columns "
+              f"go on with the state they had ({said['arrays']} arrays, {said['differing_words']} words differ), "
+              f"{self.N - said['kept_columns']} columns of new ground start here", flush=True)
+        self.moved = None
+
     def _dump(self, path):
         """Diagnostic only (NAMGPU_SUITE_DUMP): every 1-D/2-D driver field of every tile, one host copy, one file."""
         cp = self.cp
         out = {}
         for k in sorted(self.seams[0]._driver.fields):
             parts = []
-            for s in self.seams:
+            for (a, b), s in zip(self.tiles, self.seams):
                 v = s._driver.fields.get(k)
                 if v is None or not hasattr(v, "shape") or v.size == 0:
                     break
-                parts.append(cp.asnumpy(v).reshape(v.shape[0], -1) if v.ndim == 3 else cp.asnumpy(v).reshape(1, -1))
+                parts.append(cp.asnumpy(v).reshape(v.shape[0] if v.ndim == 3 else 1, -1)[:, :b - a])
             else:
                 try:
                     out[k] = np.concatenate(parts, axis=1)
@@ -401,7 +516,7 @@ class SuiteColumn:
         st = self.ctx.st
         if name not in st.fields:
             st.add(name, (self.jm, self.im))
-        st[name].reshape(-1)[a:b] = src.reshape(-1)
+        st[name].reshape(-1)[a:b] = src.reshape(-1)[:b - a]
 
     def _surface(self, s, a, b):
         cp = self.cp
@@ -496,6 +611,103 @@ def _hrrr_sample(path, lat_deg, lon_deg):
     return (tacc / d).astype(np.float32), (wacc / d).astype(np.float32), ok
 
 
+def _shared_columns(jm, im, dj, di):
+    """(new ground as a mask of the new window's columns, the columns both windows hold: in the new one, in the old one)."""
+    from namgpu.nest import move
+    both = move.masks(jm, im, dj, di)["overlap"].reshape(-1)
+    new = np.flatnonzero(both)
+    return ~both, new, new + dj * im + di
+
+
+def _lay_over(fresh, old, new_i, old_i):
+    """The per-column inputs of the shared columns as the old window had them (nested dicts of [..., columns])."""
+    for k, v in fresh.items():
+        if isinstance(v, dict):
+            _lay_over(v, old[k], new_i, old_i)
+        else:
+            v = fresh[k] = np.array(v)
+            v[..., new_i] = np.asarray(old[k])[..., old_i]
+
+
+def _carry_array(key, news, tiles, olds, old_tiles, old_width, width, new_i, old_i):
+    """One kept array of the suite, [..., columns] in tiles: the shared columns from the old window's, in place."""
+    if any(x is None for x in news) or any(x is None for x in olds):
+        raise RuntimeError(f"phys-column-suite: moving nest: {key} is held by one of the two windows only")
+    if news[0].shape[-1:] != (width,) or olds[0].shape[-1:] != (old_width,):
+        if width in news[0].shape or news[0].shape != olds[0].shape:
+            raise RuntimeError(f"phys-column-suite: moving nest: {key} {news[0].shape} has no rule for its columns")
+        for x, y in zip(news, olds):            # one for the whole window
+            x[...] = _like(x, y)
+        return
+    whole = _joined(news[0], olds, old_tiles)
+    for x, (a, b) in zip(news, tiles):
+        i = np.flatnonzero((new_i >= a) & (new_i < b))
+        x[..., _like(x, new_i[i] - a)] = whole[..., _like(x, old_i[i])]
+        if x.shape[-1] > b - a:                 # the columns that fill up a short last tile are copies of its last one
+            x[..., b - a:] = x[..., b - a - 1:b - a].copy()
+
+
+def _like(x, y):
+    """y where x lives (card or host)."""
+    if type(x).__module__.split(".")[0] == "cupy":
+        import cupy as cp
+        return cp.asarray(y)
+    return y.get() if hasattr(y, "get") else np.asarray(y)
+
+
+def _joined(x, parts, tiles):
+    parts = [_like(x, p)[..., :b - a] for p, (a, b) in zip(parts, tiles)]
+    if len(parts) == 1:
+        return parts[0]
+    if type(x).__module__.split(".")[0] == "cupy":
+        import cupy as cp
+        return cp.concatenate(parts, axis=-1)
+    return np.concatenate(parts, axis=-1)
+
+
+def _carried_check(sc, held, olds) -> dict:
+    """Every kept array of the new window, read back from the suite, against the old window's by rows and columns."""
+    from namgpu.nest import move
+    cp, (dj, di) = sc.cp, sc.moved["shift"]
+    o_r, o_c, n_r, n_c = move.overlap(sc.jm, sc.im, dj, di)
+    both = cp.asarray(move.masks(sc.jm, sc.im, dj, di)["overlap"][n_r, n_c])
+    lives, n, bad = [_live_state(s)["arrays"] for s in sc.seams], 0, []
+    for k, x in lives[0].items():
+        if x.shape[-1:] != (sc.size,) or not hasattr(x, "get"):
+            continue
+        a = _joined(x, [y[k] for y in lives], sc.tiles).reshape(x.shape[:-1] + (sc.jm, sc.im))[..., n_r, n_c]
+        b = _joined(x, [y["arrays"][k] for y in held["seams"]], olds).reshape(x.shape[:-1] + (sc.jm, sc.im))[..., o_r, o_c]
+        u = {1: cp.uint8, 2: cp.uint16, 4: cp.uint32, 8: cp.uint64}[x.dtype.itemsize]
+        bad.append(cp.count_nonzero((cp.ascontiguousarray(a).view(u) != cp.ascontiguousarray(b).view(u)) & both))
+        n += 1
+    return {"shift_dj_di": [int(dj), int(di)], "kept_columns": int(sc.kept_new.size), "arrays": n,
+            "differing_words": int(cp.stack(bad).sum()) if bad else 0}
+
+
+class _NoCopy:
+    """cupy as ArWen's seam sees it while a set is taken, with the copies to the host left to the set's writer: on the
+    12 km grid they are about 12 GiB, which the forecast would wait for."""
+
+    def __init__(self, cp):
+        self._cp = cp
+
+    def __getattr__(self, name):
+        return getattr(self._cp, name)
+
+    @staticmethod
+    def asnumpy(a, *_, **__):
+        return a
+
+
+def _live_state(s) -> dict:
+    cp = s._cp
+    s._cp = _NoCopy(cp)
+    try:
+        return s.export_state()
+    finally:
+        s._cp = cp
+
+
 class _SharedScratch(dict):
     """A tile's scratch dict that hands out the first tile's per-call work arrays (MYNN's *_work, *_stage,
     *_level2, ... buffers, rewritten on every call) and keeps everything else (the microphysics surface
@@ -515,12 +727,58 @@ class _SharedScratch(dict):
         return default
 
 
+def export(ctx) -> dict | None:
+    """The suite's own state for a restart set: None when no suite has run (a set not yet built upon keeps its own)."""
+    sc = ctx.tables.get("suite_column")
+    return ctx.tables.get(STATE) if sc is None else sc.export_state()
+
+
+def leave(ctx) -> tuple:
+    """What a moving nest's window leaves its successor: (the suite's state, rows and columns it already is behind)."""
+    m = ctx.tables.get(MOVED)
+    return (export(ctx), 0, 0) if m is None else (m["held"], *m["shift"])
+
+
+def hand_over(ctx, held: dict | None, dj: int, di: int, from_cw: bool) -> str:
+    """A moving nest: `held` (export of the old window, or its restart set's) for the window ctx, dj rows and di columns
+    further. The suite's first call in the new window takes it (SuiteColumn._settle). from_cw: the new ground's air came from
+    the parent, which gives total condensate alone. Returns "" or one line that says what starts anew."""
+    from namgpu.physics import suites
+    name = suites.selected(ctx.cfg.raw)
+    if suites.row(name).get("plan", "base") == "base":
+        return ""
+    if held is None or held.get("suite") != name or held.get("format") != STATE_FORMAT:
+        return (f"the {name} physics starts its own state anew in the moved nest: what the last window left "
+                f"{'does not hold it' if held is None else 'is of ' + str(held.get('suite'))}")
+    ctx.tables[MOVED] = {"held": held, "shift": (int(dj), int(di)), "from_cw": bool(from_cw)}
+    return ""
+
+
+def adopt(ctx, name: str) -> str:
+    """After a restart set is loaded, before the first step: "" when the set holds the state of the suite this run uses
+    (or the suite keeps none here), else one line that says what starts anew."""
+    from namgpu.physics import suites
+    held = ctx.tables.get(STATE)
+    if held is not None and (held.get("suite") != name or held.get("format") != STATE_FORMAT):
+        del ctx.tables[STATE]
+        why = f"the restart set holds the state of {held.get('suite')} (format {held.get('format')})"
+    elif held is None:
+        why = "the restart set does not hold it (woof-nam 0.3.4 and older left it out)"
+    else:
+        return ""
+    if suites.row(name).get("plan", "base") == "base":
+        return ""
+    return (f"the {name} physics starts its own state anew here: {why}. Soil, snow, turbulence, aerosols and the droplet, "
+            "rain and ice numbers do not go on from the first run, so this forecast differs from one that was not stopped")
+
+
 def run(ctx):
     if getattr(ctx, "filter_active", False):
         return
     sc = ctx.tables.get("suite_column")
     if sc is None:
-        sc = ctx.tables["suite_column"] = SuiteColumn(ctx)
+        sc = ctx.tables["suite_column"] = SuiteColumn(ctx, ctx.tables.get(STATE), ctx.tables.pop(MOVED, None))
+        ctx.tables.pop(STATE, None)
         print(f"phys-column-suite: {sc.name}: {sc.receipt['tiles']} built in {sc.receipt['build_s']} s; "
               f"species {sc.receipt['species']}; small-scale drag: {sc.receipt['gsl_small_scale']}", flush=True)
     if ctx.stream is not None:

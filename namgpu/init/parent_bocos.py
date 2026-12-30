@@ -124,7 +124,8 @@ def wanted(out_dir: Path, hours: int, step: int):
 
 # The boco folder is keyed by the domain (config.boco_dirname), not by the parent: two parents for one nest domain
 # would share it, and a run would silently take the other parent's boundaries (found 2026-11-04 when the box's native
-# parent was about to reuse the mini parent's files). Each build writes SOURCE.json; a mismatch rebuilds.
+# parent was about to reuse the mini parent's files). Each build writes SOURCE.json; a run whose boundaries are others
+# than the folder's takes a folder of its own (gfs_bocos.folder_for).
 STAMP = "SOURCE.json"
 
 
@@ -149,4 +150,5 @@ def current(out_dir: Path, hours: int, ctx) -> bool:
 
 def write_stamp(out_dir: Path, ctx, **extra) -> None:
     import json
-    (Path(out_dir) / STAMP).write_text(json.dumps(dict(stamp(ctx), **extra)))
+    from namgpu.init import gfs_bocos
+    gfs_bocos.put_text(Path(out_dir) / STAMP, json.dumps(dict(stamp(ctx), **extra)))

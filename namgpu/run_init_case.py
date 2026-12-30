@@ -46,6 +46,10 @@ def main(argv=None):
         _srcmod.door_lead(paths.case_dir(a.case), a.source, None, domains.start_of(paths.case_dir(a.case)))
     except ValueError as e:
         raise SystemExit(f"woof-nam init: refused: {e}") from None
+    from namgpu import config as _config
+    why = _config.level_refusal(_config.load())
+    if why:
+        raise SystemExit(f"woof-nam init: refused: {why}")
     rs = domains.ensure_static(paths.case_dir(a.case), domains.start_of(paths.case_dir(a.case)), a.source)
     print(f"static: {rs['action']} {rs['file']} ({rs['seconds']} s)", flush=True)
     import cupy as cp

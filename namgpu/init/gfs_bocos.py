@@ -30,6 +30,9 @@ GPU: one private state of about 3 GB plus the decoded GFS set (~1 GB) per bounda
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
+import os
 import struct
 from datetime import timedelta
 from pathlib import Path
@@ -66,6 +69,43 @@ def _marker(start, hours, files, age_h, interval_h, source="gfs", grid=None):
     interval, file set or grid (config.grid_stamp) is rebuilt, not reused."""
     return {"source": source, "start": f"{start:%Y-%m-%dT%H}", "hours": int(hours), "age_h": int(age_h),
             "interval_h": int(interval_h), "files": [Path(p).name for _, p in files], "grid": grid}
+
+
+#: What a folder's marker says of the boundaries in it: a parent build's (parent_bocos.STAMP), then a source build's.
+MARKERS = (("SOURCE.json", ("parent_run", "boco_interval_h", "start", "grid")),
+           ("BOCO-SOURCE.json", ("source", "age_h", "interval_h", "start", "grid")))
+
+
+def folder_for(out_dir: Path, want: dict) -> Path:
+    """The folder of the boundaries `want` (the keys of their marker): out_dir, unless its marker names other boundaries;
+    then out_dir-<key of want>, so that a folder in use is never written over.
+
+    THE BREAKAGE THIS PREVENTS (0.3.4, 30 Dec 2026): two runs of one case and grid at the same time, a 3 km nest with
+    boundaries from its own cycle and a run with boundaries from the cycle 6 h before. The second found the folder made
+    for the first and rebuilt it; the first, already past its check, read the other cycle's files at its first step and
+    said nothing (after 30 min: sea level pressure up to 1.8 hPa, composite reflectivity up to 39 dBZ off)."""
+    out_dir = Path(out_dir)
+    for name, keys in MARKERS:
+        try:
+            have = json.loads((out_dir / name).read_text())
+        except (OSError, ValueError):
+            continue
+        have = {k: have.get(k, "gfs" if k == "source" else None) for k in keys}
+        if have == want:
+            return out_dir
+        own = out_dir.with_name(f"{out_dir.name}-{hashlib.sha256(json.dumps(want, sort_keys=True).encode()).hexdigest()[:8]}")
+        diff = "; ".join(f"{k} {have.get(k)} -> {v}" for k, v in want.items() if have.get(k) != v)
+        print(f"{UNIT}: {out_dir.name} holds other boundaries ({diff}): this run's are in {own.name}", flush=True)
+        return own
+    return out_dir
+
+
+def put_text(path: Path, text: str) -> None:
+    """Write a marker in one step: a run that reads it, and the restart sets that hold a hard link to it, never see it
+    half written or changed under them."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.part")
+    tmp.write_text(text)
+    tmp.replace(path)
 
 
 def boundary_row(ctx):
@@ -247,7 +287,7 @@ def write_boco(path: Path, t0, old, new, tboco: float = TBOCO):
     the parent source can write 3600 s intervals, parent_bocos.py)."""
     import cupy as cp
     hdr = struct.pack("<i3iif", 1, t0.day, t0.month, t0.year, t0.hour, np.float32(tboco))
-    tmp = path.with_suffix(".part")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.part")     # two runs that build one folder at once: a file each
     with open(tmp, "wb") as f:
         _record(f, hdr)
         for name in ("PD", "T", "Q", "CW", "U", "V"):
@@ -370,7 +410,6 @@ def _build(ctx, hours, out_dir, log, from_hour, generation, only):
     if reads is not None:
         reads.close()
     if only is None:
-        import json
         from namgpu import config as configmod
         mk = _marker(ctx.start, hours, files, age_h, interval_h, bname, configmod.grid_stamp(ctx.cfg))
         if from_hour or generation is not None:
@@ -380,7 +419,7 @@ def _build(ctx, hours, out_dir, log, from_hour, generation, only):
         # BOCO-SOURCE.json still matched, so the next GFS run of that domain reused the parent's hourly boco.0000
         # (tboco 3600 instead of 10800) and its moving segment asked for boco.0016 (P1 Ampil, 2026-11-05 06:29Z).
         (out_dir / "SOURCE.json").unlink(missing_ok=True)          # parent_bocos' marker: its files are gone
-        (out_dir / "BOCO-SOURCE.json").write_text(json.dumps(mk))
+        put_text(out_dir / "BOCO-SOURCE.json", json.dumps(mk))
     log(f"{UNIT}: {written} boco files from the {age_h} h old cycle "
         f"({ctx.start - timedelta(hours=age_h):%Y-%m-%d %HZ}) in {out_dir}")
     del st, bctx
@@ -403,7 +442,8 @@ def resume_check(ctx, from_fhr: float, hours: float, log=print, build_fn=None) -
         # one-way nest: the boundaries come from the parent's history, as the init builds them (parent_bocos)
         from namgpu import config as configmod
         from namgpu.init import parent_bocos
-        out_dir = Path(ctx.case_dir) / configmod.boco_dirname(ctx.cfg)
+        out_dir = Path(getattr(ctx, "boco_dir", None)
+                       or folder_for(Path(ctx.case_dir) / configmod.boco_dirname(ctx.cfg), parent_bocos.stamp(ctx)))
         if not parent_bocos.current(out_dir, int(hours + 0.999), ctx):
             parent_bocos.build(ctx, int(hours + 0.999), out_dir)
         return []
@@ -453,6 +493,7 @@ def run(ctx, hours: int | None = None):
     if row["kind"] == "nam_history":
         # one-way nest: boundaries from the parent's own history (parent_bocos.py), every 1 or 3 h
         from namgpu.init import parent_bocos
+        out_dir = folder_for(out_dir, parent_bocos.stamp(ctx))
         if not parent_bocos.current(out_dir, hours, ctx):     # same parent, interval and start, every file
             parent_bocos.build(ctx, hours, out_dir)
         ctx.boco_dir = str(out_dir)
@@ -461,10 +502,10 @@ def run(ctx, hours: int | None = None):
     bname, row = boundary_row(ctx)
     age_h, interval_h = srcmod.boco_age_h(row, ctx.cfg, start=ctx.start), srcmod.boundary_interval_h(row)
     hours = bc_hours(hours, interval_h)   # 3-hourly GFS steps: a 7 h run reads boco.0006, so it needs GFS to +9 h
-    out_dir = boco_dir(ctx)
-    want = [out_dir / f"boco.{fh:04d}" for fh in range(0, hours, interval_h)]
-    import json
     grid = configmod.grid_stamp(ctx.cfg)
+    want_m = {"source": bname, "age_h": age_h, "interval_h": interval_h, "start": f"{ctx.start:%Y-%m-%dT%H}", "grid": grid}
+    out_dir = folder_for(boco_dir(ctx), want_m)
+    want = [out_dir / f"boco.{fh:04d}" for fh in range(0, hours, interval_h)]
     mk = out_dir / "BOCO-SOURCE.json"
     try:
         have = json.loads(mk.read_text())
@@ -478,8 +519,6 @@ def run(ctx, hours: int | None = None):
         same = not ctx.cfg.raw.get("domain_name")
         why = "no source marker (grid unknown)"
     else:
-        want_m = {"source": bname, "age_h": age_h, "interval_h": interval_h, "start": f"{ctx.start:%Y-%m-%dT%H}",
-                  "grid": grid}
         diff = [k for k, v in want_m.items() if have.get(k, "gfs" if k == "source" else None) != v]
         same = not diff
         why = "; ".join(f"{k} {have.get(k)} -> {want_m[k]}" for k in diff)

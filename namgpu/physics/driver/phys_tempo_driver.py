@@ -21,6 +21,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import importlib
+import json
 import os
 
 import numpy as np
@@ -68,6 +69,37 @@ def _hexcore(version):
     return tv, ph, base, rb
 
 
+_TABLES = {}          # (device, receipt of the host tables, fast form) -> weak reference to the one copy on the card
+_PIECE = 1 << 23      # words converted at a time
+
+
+def _device_tables(host, receipt, base):
+    """The lookup tables on the card, one copy for every domain of this process.
+
+    Defect fixed: a nest beside its live parent held them twice (490 MB each), and the conversion to the fast form
+    took 2.4 GB for a moment, so the nest ran out of memory at its first microphysics call."""
+    import weakref
+    import cupy as cp
+    fast = bool(base._fast())     # both versions use the same table ABI and conversion
+    key = (cp.cuda.get_device_id(), json.dumps(receipt, sort_keys=True), fast)
+    have = _TABLES.get(key)
+    blob = have() if have is not None else None
+    if blob is None:
+        host = np.ascontiguousarray(host)
+        if fast and host.dtype == np.float64:         # word by word, so in pieces it gives the same words
+            words = host.reshape(-1)
+            blob = cp.empty(host.shape, cp.float32)
+            flat = blob.reshape(-1)
+            for i in range(0, words.size, _PIECE):
+                flat[i:i + _PIECE] = base.fast_tables(cp.asarray(words[i:i + _PIECE]))
+        else:
+            blob = cp.asarray(host)
+            if fast:
+                blob = base.fast_tables(blob)
+        _TABLES[key] = weakref.ref(blob)
+    return blob
+
+
 def _setup(ctx):
     import cupy as cp
     t = ctx.tables.get("tempo")
@@ -80,9 +112,7 @@ def _setup(ctx):
     flags = _flags(version)
     from namgpu.physics.tempo.tables import load_blob
     host, receipt = load_blob(hailaware=True, melt=bool(flags[3]))
-    blob = cp.asarray(np.ascontiguousarray(host))
-    if base._fast():              # both versions use the same table ABI and conversion
-        blob = base.fast_tables(blob)
+    blob = _device_tables(host, receipt, base)
     maths_path = os.environ.get("NAMGPU_TEMPO_MATHS")
     if maths_path:
         maths = open(maths_path).read()
@@ -184,17 +214,43 @@ def run(ctx, use_radar: bool = False, nprecip: int | None = None):
     return {"RAINNCV": rainncv}
 
 
+def _module_key(ph, dev, maths, lm):
+    """The arguments ph.launch_steps gives ph._modules, in its order: the module is cached by them, so another list
+    builds a second module. gpuwm-hex 0.8.0 added `corrections` and `mixed`; until 0.3.5 this driver still gave four,
+    wrote the constants into a module that never ran, and the one that ran had none (NaN by step 191)."""
+    import inspect
+    key = [dev, maths, lm, ph.inline_mode()]
+    names = list(inspect.signature(ph._modules).parameters)[len(key):]
+    for n in names:
+        if n == "corrections":
+            key.append(())                       # launch_steps' own default: this driver passes none
+        elif n == "mixed":
+            key.append(importlib.import_module("hexcore.mpasphys.rrfs.tempo_math").mixed_selected())
+        else:
+            raise RuntimeError(f"phys-tempo-driver: the installed gpuwm-hex builds its TEMPO module by {names}; this "
+                               f"woof-nam does not know {n!r}, and would write TEMPO's constants into a module that "
+                               "does not run: update recast-woof-nam")
+    return tuple(key)
+
+
 def _warp_module(ctx, t, lm):
     """hexcore's fast TEMPO modules for this card: the warp kernel module and the phase module, both with the
     binary32 blob's constant-bank parameter block written (as launch_mpas does before every slot)."""
     import cupy as cp
     ph, base = t["ph"], t["base"]
     dev = cp.cuda.runtime.getDevice()
-    pmod, ms, sizes, resident, words = ph._modules(dev, t["maths"], lm, ph.inline_mode())
+    pmod, ms, *_ = ph._modules(*_module_key(ph, dev, t["maths"], lm))
     blob = ph.float_blob(t["blob"])
     base._set_scalars(pmod, blob)
     base._set_scalars(ms, blob)
     return ph, dev, blob
+
+
+def _one_module(ph, built):
+    """After the first launch: it ran the module _warp_module wrote the constants into (none was built since)."""
+    if ph._modules.cache_info().misses != built:
+        raise RuntimeError("phys-tempo-driver: gpuwm-hex launched a TEMPO module other than the one the constants were "
+                           "written into; the forecast would turn NaN: update recast-woof-nam")
 
 
 def _run_warp(ctx, use_radar: bool = False, nprecip: int | None = None):
@@ -203,6 +259,7 @@ def _run_warp(ctx, use_radar: bool = False, nprecip: int | None = None):
     im, jm, lm = int(g.im), int(g.jm), int(g.lm)
     t = _setup(ctx)
     ph, dev, blob = _warp_module(ctx, t, lm)
+    built = ph._modules.cache_info().misses
     nphs = int(cfg.nprecip if nprecip is None else nprecip)
     dtphs = np.float32(nphs) * np.float32(ctx.dt)
     rdtphs = np.float32(1.0) / dtphs
@@ -238,6 +295,9 @@ def _run_warp(ctx, use_radar: bool = False, nprecip: int | None = None):
             ph.launch_steps(device=dev, nz=lm, cells=ncol, steps=1, dt=float(dtphs), f=fptr, bl=None, s=sptr,
                             profiles=pptr, tables=blob, flags=t["flags"], first=t["first"], presence=PRESENCE,
                             radii=True, device_math_source=t["maths"], force_warp=True)
+            if not t.get("one_module"):
+                _one_module(ph, built)
+                t["one_module"] = True
             if t["version"] == "v3.0.3":
                 t["first"] = False
             k_unpack(g3, block, (np.int32(im), np.int32(jm), np.int32(lm), np.int32(j0), np.int32(nr),

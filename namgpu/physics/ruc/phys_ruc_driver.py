@@ -290,7 +290,10 @@ class _Seam:
         self._scatter(st["RUC_QSFC"], (qsh / (1 + qsh)).astype(cp.float32))
         self._scatter(st["RUC_RHOSNF"], cp.full(nland, -1000.0, cp.float32))
         self._to_noah_layers(st)
-        ctx.tables["ruc_ktau"] = 0
+        from namgpu.nest import move
+        moved = move.lay_late(ctx, "RUC_")      # a moved nest: the kept cells go on with their soil and snow
+        self.ktau = int((moved or {}).get("ruc_ktau", 0))
+        ctx.tables["ruc_ktau"] = self.ktau
         print(f"{UNIT}: RUC LSM on {nland} land points (water and sea ice stay on NAM Noah); {msg}; "
               f"init {time.time() - t0:.1f} s", flush=True)
 

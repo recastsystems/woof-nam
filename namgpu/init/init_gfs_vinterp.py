@@ -58,6 +58,18 @@ def _fortran_bool(v) -> bool:
     return bool(v)
 
 
+def level_scratch(st, name, shape):
+    """Scratch on the input's own levels: a new array when the number of levels changes, the held one otherwise.
+
+    One process interpolates inputs of different depth: the start of a regional source stages the GFS first (34
+    levels with the surface) and then its own file (HRRR 41), and boundary files follow. Until 0.3.5 the second pass
+    got the first one's arrays and wrote seven levels past the end of both."""
+    held = st.fields.get(name)
+    if held is not None and tuple(held.shape) != tuple(shape):
+        del st.fields[name], held
+    return st.add(name, shape)
+
+
 def run(ctx):
     import cupy as cp  # noqa: F401  (device arrays are cupy)
 
@@ -120,14 +132,15 @@ def run(ctx):
     # B-grid eastern boundary zeroing (source 790-800): gtype != 'A' and |IDE-1-ITE| <= 1, ITE = IM here
     zero_east = 1 if (GTYPE != "A" and abs(ide - 1 - im) <= 1) else 0
 
-    # scratch, allocated once (st.add returns the existing array on later calls)
+    # scratch, allocated once (st.add returns the existing array on later calls); the two on the input's own levels
+    # follow the input (level_scratch)
     psfc = st.add("PSFC_OUT", (jm, im))
     psfc_v = st.add("PSFC_OUTV", (jm, im))
     pdvp = st.add("PDVP", (jm, im))
     p3d = st.add("P3D_OUT", (lm, jm, im))
-    p3dv_in = st.add("P3DV_IN", (nlev, jm, im))
+    p3dv_in = level_scratch(st, "P3DV_IN", (nlev, jm, im))
     p3dv_out = st.add("P3DV_OUT", (lm, jm, im))
-    qtmp2 = st.add("QTMP2", (nlev, jm, im))
+    qtmp2 = level_scratch(st, "QTMP2", (nlev, jm, im))
     cwm_tmp = st.add("CWM_TMP", (lm, jm, im))
     rimef_lev = st.add("FRIMEF_LEV", (lm, jm, im))
 

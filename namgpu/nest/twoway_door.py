@@ -113,7 +113,7 @@ def _combined_pool(es: list) -> tuple[float, float]:
     hurricane ladder (16.18 GiB estimated) could not start on a shared 32 GB card or any 16 GB one."""
     work = sum(e["total_gib"] - e["lmem_gib"] - e["fixed_gib"]
                - (domain.VRAM_PATH[e["memory_path"] or "full"]["pool_headroom_gib"] if e["memory_path"] != "fit" else 0.0)
-               for e in es)
+               for e in es) - domain.counted_twice_gib(es)
     work = max(work, sum(e["state_gib"] for e in es) + domain.INIT_POOL_GIB)
     head = max(domain.VRAM_PATH[e["memory_path"] or "full"]["pool_headroom_gib"] for e in es)
     return work, work + head
@@ -124,10 +124,10 @@ def _combined_preflight(pg: dict, ng: dict, rows_given, index: str, more: tuple 
     local-memory reservation and the context count once (domain.vram_estimate model; _combined_pool)."""
     free = domain.free_gib(index)
     tried = []
-    for r in ((rows_given,) if rows_given else domain.RRTM_ROW_CHOICES):
-        ep = domain.vram_estimate(pg, r, 1, index)
-        ec = domain.vram_estimate(ng, r, 1, index)
-        es = [ep, ec] + [domain.vram_estimate(g, r, 1, index) for g in more]
+    for r in domain.choices(rows_given):
+        ep = domain.vram_estimate(pg, cards=1, index=index, **r)
+        ec = domain.vram_estimate(ng, cards=1, index=index, **r)
+        es = [ep, ec] + [domain.vram_estimate(g, cards=1, index=index, **r) for g in more]
         work, cap = _combined_pool(es)
         tot = work + ec["lmem_gib"] + ec["fixed_gib"] + (cap - work if ec["memory_path"] != "fit" else 0.0)
         pool = cap
@@ -147,6 +147,12 @@ def main(a, argv) -> int:
     if a.source == "parent":
         raise SystemExit("--two-way/--concurrent start both domains from a source analysis (gfs, ifs, ...); "
                          "--source parent is the one-way hand-off door")
+    if a.write:
+        from namgpu import outputs
+        try:
+            outputs.hours_of(a.write, float(a.hours))
+        except ValueError as e:
+            raise SystemExit(f"--write: {e}") from None
     t_all = time.perf_counter()
     out = a.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -211,6 +217,9 @@ def main(a, argv) -> int:
         if ng["jm"] == ng["im"]:
             raise SystemExit("--move-nest: give the nest a different north-south size (--size-y-km): a square window "
                              "cannot tell per-row from per-column arrays (namgpu/nest/move.py)")
+        from namgpu.nest import move as _mv
+        if _mv.starts_anew():
+            print(_mv.starts_anew(), flush=True)
         if a.move_reach_km:
             xy = [float(x) for x in a.move_reach_km.split(",")]
             rx, ry = (xy[0], xy[1]) if len(xy) > 1 else (xy[0], xy[0])
@@ -334,7 +343,7 @@ def main(a, argv) -> int:
     if not pf["ok"]:
         rec["refused"] = f"waited {a.wait_min} min: {pf['free_gib']} GiB free, need {pf['tried'][-1]['total_gib']} GiB"
         return finish(3)
-    env["NAMGPU_RRTM_ROWS"] = str(pf["pick"]["rrtm_rows"])
+    env.update(domain.pick_env(pf["pick"]))
 
     # init: each domain's start saved once, in its own process (its own configfile), then loaded by the coupled run
     shm = Path("/dev/shm")
@@ -385,6 +394,8 @@ def main(a, argv) -> int:
                "--case-dir", str(case_dir), "--source", source, "--hours", str(hours), "--out", str(out)]
     if a.two_way:
         cmd += ["--two-way", "--wgt", str(a.twoway_wgt)]
+    if a.write:
+        cmd += ["--write", str(a.write)]
     code, _ = cli.run_logged(cmd, env, out / "run.log", sampler)
     _rm(inits, rec)
     tr = out / ("coupled-receipt.json" if (lgrids or moving) else "twoway-receipt.json")

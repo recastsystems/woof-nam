@@ -41,7 +41,7 @@ CTX_SKIP = {"cfg", "grid", "st", "stream", "driver", "bc", "tables", "timings", 
             "out_dir", "forecast_hours", "comm", "decomp", "hist_geo_global",
             "restart_writer", "history_future", "history_files", "history_select", "outputs",
             "move_monitors", "move_landing",   # the forecast process keeps its own (moving nests: namgpu/nest/move.py)
-            "step_hook", "history_off", "boco_tag"}   # (spin-up: namgpu/spinup.py)
+            "step_hook", "history_off", "boco_tag", "own_frames"}   # (spin-up: namgpu/spinup.py)
 FORMAT = 1
 
 
@@ -135,7 +135,7 @@ def _ptr(a):
     return int(a.data.ptr) if _is_cp(a) else int(a.__array_interface__["data"][0])
 
 
-def plan(ctx, leave_out=None):
+def plan(ctx, leave_out=None, extra_tables=None):
     """What save() writes, without writing it: (jobs, header, receipt). jobs = [(file name, array)], largest
     first, each array C-contiguous (device or host); header = the skeleton.pkl dict. Arrays are not copied
     except a non-contiguous one or a reinterpreting view (copied on the current stream). The restart writer
@@ -143,7 +143,9 @@ def plan(ctx, leave_out=None):
 
     leave_out = {"fields": names, "tables": keys, "attrs": names}: state fields, table entries and ctx attributes
     not saved (the restart writer's step scratch, restart.transient); the load leaves them unset and their units
-    allocate them again as on a fresh start."""
+    allocate them again as on a fresh start.
+    extra_tables = {key: value}: written as entries of ctx.tables (what a working object keeps, as plain arrays); their
+    arrays load as host arrays, so that a resumed run does not hold them on the card twice."""
     import cupy as cp
     sv = _Saver()
     lo = leave_out or {}
@@ -157,6 +159,11 @@ def plan(ctx, leave_out=None):
         "tables": sv.walk(tables, "tables"),
         "attrs": sv.walk(attrs, "attrs"),
     }
+    state = frozenset(sv.arrays)
+    skel["tables"].update(sv.walk(dict(extra_tables or {}), "tables"))
+
+    def _dev(k):
+        return bool(_is_cp(sv.arrays[k])) and k in state
     g = ctx.grid
     vgrid = {k: getattr(g, k) for k in ("pt", "pdtop", "sg1", "sg2", "dsg1", "dsg2", "sgml1", "sgml2")}
     # group by allocation; the owner is the array that starts lowest and holds the most bytes
@@ -171,7 +178,7 @@ def plan(ctx, leave_out=None):
         a = sv.arrays[k]
         ac = cp.ascontiguousarray(a) if _is_cp(a) else np.ascontiguousarray(a)
         jobs.append((f"a{k}.npy", ac))
-        meta[k] = {"owner": k, "dev": bool(_is_cp(a)), "dtype": str(a.dtype), "shape": list(a.shape),
+        meta[k] = {"owner": k, "dev": _dev(k), "dtype": str(a.dtype), "shape": list(a.shape),
                    "off": 0, "strides": [], "c": True}
         return ac.nbytes
 
@@ -194,7 +201,7 @@ def plan(ctx, leave_out=None):
             nbytes += oa.nbytes
             for k in inside:
                 a = sv.arrays[k]
-                meta[k] = {"owner": own, "dev": bool(_is_cp(a)), "dtype": str(a.dtype), "shape": list(a.shape),
+                meta[k] = {"owner": own, "dev": _dev(k), "dtype": str(a.dtype), "shape": list(a.shape),
                            "off": (_ptr(a) - lo) // a.dtype.itemsize,
                            "strides": [x // a.dtype.itemsize for x in a.strides],
                            "c": bool(a.flags.c_contiguous)}

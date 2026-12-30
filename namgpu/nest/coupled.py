@@ -339,6 +339,9 @@ def _build(dom: Domain, stream, comm, rank: int, nranks: int, a, start, shm):
     if shm is not None:
         ctx.hist_shm = str(shm / dom.name)
     ctx.forecast_hours = max(6, int(a.hours + 0.999))
+    if dom.parent_name is not None:
+        from namgpu import outputs
+        ctx.outputs = outputs.nest_schedule(cfg, a.hours if a.nest_hours is None else min(a.hours, a.nest_hours), a.write)
     drv = Driver(ctx)
     ctx.driver = drv
     ctx.dt = cfg.dt
@@ -725,6 +728,7 @@ def build_parser():
                     "gets half), several cards only")
     ap.add_argument("--history-fields", default=None)
     ap.add_argument("--full-every", default=None)
+    ap.add_argument("--write", default=None, help="the nests' history times (namgpu/outputs.py); the parent writes every hour")
     return ap
 
 

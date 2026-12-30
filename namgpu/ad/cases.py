@@ -209,8 +209,9 @@ def restart_set(run_dir, restart: str | None = None) -> Path:
 def from_restart(run_dir, restart: str | None = None, configfile=None, work_dir=None):
     """``(ctx, driver)`` at a restart set of a finished run, loaded as ``woof-nam run --resume`` loads it.
 
-    The restart records the configfile but not ``NAMGPU_CONFIG_SET``: set it as it was for the run (the
-    covered suite is ``namgpu.ad.suite.CONFIG_SET``); a run in another suite is refused by name.
+    The restart records the configfile and, from 0.3.5, the physics switches of the run (``NAMGPU_CONFIG_SET`` among
+    them), which are taken from it; for an older set, set ``NAMGPU_CONFIG_SET`` as it was for the run (the covered suite
+    is ``namgpu.ad.suite.CONFIG_SET``). A run in another suite is refused by name.
     """
     from namgpu import kernels as _kernels  # noqa: PLC0415
     _kernels.select_released_path()        # the steps run here are the ones the derivatives are of
@@ -219,6 +220,7 @@ def from_restart(run_dir, restart: str | None = None, configfile=None, work_dir=
     rset = restart_set(run_dir, restart)
     meta = rstmod.read_meta(rset)
     os.environ["NAMGPU_CONFIGFILE"] = str(configfile or meta["configfile"])
+    rstmod.take_switches(meta)
     from namgpu import config, grid as gridmod, state as statemod  # noqa: PLC0415
     from namgpu.driver import Ctx, Driver  # noqa: PLC0415
     from namgpu.init import slab_init  # noqa: PLC0415

@@ -364,6 +364,12 @@ def files(run_dir, what: str = "history") -> set | None:
     return {t["file"] for t in doc["times"] if t.get(what)}
 
 
+def nest_schedule(cfg, hours: float, write) -> Schedule | None:
+    """The history times of a nest that runs beside its live parent (`woof-nam nest --concurrent --write 15m`); None: every
+    hour. Every frame keeps the run's own fields. Until 0.3.5 these doors took --write and wrote every hour."""
+    return Schedule(float(cfg.dt), float(hours), write=write, buckets_h=(), map_windows_h=(), products=False) if write else None
+
+
 def tag_of(valid: datetime, start: datetime) -> str:
     """fHHH for a whole forecast hour, fHHHmMM off the hour (the maps' tag; GRIB2 names take the same minutes)."""
     mins = int(round((valid - start).total_seconds() / 60.0))

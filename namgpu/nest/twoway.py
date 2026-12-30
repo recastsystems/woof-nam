@@ -353,6 +353,7 @@ def main(argv=None) -> int:
     ap.add_argument("--wgt", type=float, default=1.0, help="2way_wgt: weight of the nest in the parent (0-1)")
     ap.add_argument("--history-fields", default=None)
     ap.add_argument("--full-every", default=None)
+    ap.add_argument("--write", default=None, help="the nest's history times (namgpu/outputs.py); the parent writes every hour")
     a = ap.parse_args(argv)
     # two saved inits are opened (memory-mapped) in one process: ~530 files each passed the usual 1024 soft limit
     # (smoke 2026-11-05: OSError Too many open files in slab_init.load of the nest)
@@ -381,6 +382,8 @@ def main(argv=None) -> int:
     t0 = time.perf_counter()
     ctx_p, drv_p, load_p = _ctx(a.parent_config, a.parent_init, stream, out / "parent", case_dir, start, a.source, a.hours)
     ctx_c, drv_c, load_c = _ctx(a.nest_config, a.nest_init, stream, out / "nest", case_dir, start, a.source, a.hours)
+    from namgpu import outputs
+    ctx_c.outputs = outputs.nest_schedule(ctx_c.cfg, a.hours, a.write)
     ratio = _ratio(ctx_p.cfg, ctx_c.cfg)
     stream.synchronize()
     rec["load_s"] = round(time.perf_counter() - t0, 2)

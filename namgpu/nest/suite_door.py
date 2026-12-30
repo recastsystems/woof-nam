@@ -81,22 +81,24 @@ def _preflight(grids: dict, cards: list[str], rows_given) -> dict:
     free = {c: domain.free_gib(c) for c in cards}
     ims = [g["im"] for g in grids.values()]
     tried = []
-    for r in ((rows_given,) if rows_given else domain.RRTM_ROW_CHOICES):
+    for ch in domain.choices(rows_given):
+        r = ch["rows"]
         if not _rows_ok(r, ims):
             continue
         per = {}
         for c in cards:
-            es = {n: domain.vram_estimate(g, r, len(cards), c) for n, g in grids.items()}
+            es = {n: domain.vram_estimate(g, cards=len(cards), index=c, **ch) for n, g in grids.items()}
             e0 = next(iter(es.values()))
             # each domain's whole-run working pool (its peak estimate less the local memory and context, which count
             # once per process); the cap adds the row's headroom once. The per-domain cap's init floor
             # (domain.INIT_POOL_GIB) is not summed: the inits run in their own processes (stage init), each on ONE
             # card for its whole domain, and each one alone must fit (init_gib: the fit-path model on the whole
             # domain, its floor included; the 3 km CONUS init held a 41 GiB state, nam3km lane 2026-11-05)
-            work = sum(e["total_gib"] - e["lmem_gib"] - e["fixed_gib"] for e in es.values())
+            work = (sum(e["total_gib"] - e["lmem_gib"] - e["fixed_gib"] for e in es.values())
+                    - domain.counted_twice_gib(es.values()))
             head = domain.VRAM_PATH[e0["memory_path"] or "full"]["pool_headroom_gib"]
             per[c] = {"total_gib": round(work + e0["lmem_gib"] + e0["fixed_gib"], 2), "rrtm_rows": r,
-                      "memory_path": e0["memory_path"], "domains": es,
+                      **({"suite_tile": ch["tile"]} if ch.get("tile") else {}), "memory_path": e0["memory_path"], "domains": es,
                       "init_gib": round(max((e["pool_limit_gib"] or 0) + e["lmem_gib"] + e["fixed_gib"]
                                             for e in (domain.vram_estimate(g, r, 1, c, path="fit")
                                                       for g in grids.values())), 2),
@@ -285,7 +287,7 @@ def main(a, argv) -> int:
     if not pf["ok"]:
         rec["refused"] = f"waited {a.wait_min} min: {pf['free_by_card']} GiB free, need {est} GiB per card"
         return finish(3)
-    env["NAMGPU_RRTM_ROWS"] = str(pf["pick"]["rrtm_rows"])
+    env.update(domain.pick_env(pf["pick"]))
 
     # init: each domain's start saved once (its own process and card; side by side when there are several cards)
     shm = Path("/dev/shm")

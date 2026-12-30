@@ -322,8 +322,21 @@ class State:
         dynamics group (release_scratch("dyn")) or after the history write (release_scratch("history")),
         and the next add() hands out a fresh zero-filled array, i.e. every step sees them exactly as the
         first step did. NAMGPU_SCRATCH_POISON=1 fills them with NaN / +1e30 / -1e30 instead (by step
-        parity) to prove no unit reads a scratch value it did not write in the same step."""
-        if name not in self.fields:
+        parity) to prove no unit reads a scratch value it did not write in the same step.
+
+        An array held under this name that is smaller than asked is refused. Before 0.3.5 it came back as it was, and
+        the kernel wrote past its end: a HRRR start (41 input levels) after its GFS pass (34) ran 2.5 MiB over
+        whatever lay behind, the albedo and vegetation of the whole map among it. A unit whose shape can change
+        between calls drops the old array first (init_gfs_vinterp.level_scratch)."""
+        if name in self.fields:
+            need, held = self.xp.dtype(dtype).itemsize, int(self.fields[name].nbytes)
+            for n in ((shape,) if isinstance(shape, int) else shape):
+                need *= int(n)
+            if held < need:
+                raise ValueError(f"State.add: {name} is held as {tuple(self.fields[name].shape)} "
+                                 f"{self.fields[name].dtype} ({held} bytes) and asked for as {shape} {dtype} "
+                                 f"({need} bytes); a kernel given it would write past its end")
+        else:
             if POISON and (name in STEP_SCRATCH or name in HISTORY_SCRATCH or name in PHYS_SCRATCH
                            or any(name in v for v in UNIT_SCRATCH.values())):
                 a = self.xp.empty(shape, dtype=dtype)

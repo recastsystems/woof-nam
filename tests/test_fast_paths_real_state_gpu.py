@@ -48,7 +48,8 @@ import hashlib, json, sys
 import numpy as np
 import cupy as cp
 from namgpu.ad import cases
-from namgpu import state as statemod
+from namgpu import kernels, state as statemod
+kernels.select_released_path = lambda: None    # a forecast from the set: not the arithmetic namgpu.ad takes by default
 ctx, drv = cases.from_restart(sys.argv[1], work_dir=sys.argv[2])
 n0, cfg = int(ctx.ntimestep), ctx.cfg
 if sys.argv[3] == "auto":

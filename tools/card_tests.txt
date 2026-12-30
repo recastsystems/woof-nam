@@ -21,8 +21,11 @@ kernels      test_sea_ice_column.py                 a card (CuPy)
 kernels      test_twoway_kernels.py                 a card for its card part (CuPy)
 kernels      test_mslet_on_card.py                  a card for its card part (CuPy)
 kernels      test_boco_audit.py                     a card for its card part (CuPy)
+kernels      test_suite_restart.py                  a card for its card part (CuPy)
+kernels      test_tempo_tables_once.py              a card (CuPy) and the TEMPO tables of gpuwm-hex
 kernels      test_devmem_ceiling.py                 a card for its card part (CuPy)
 kernels      test_arwen_adapter.py                  a card for its card part (CuPy)
+kernels      test_card_array_guard_gpu.py           a card; its nest part also WOOF_NAM_TEST_NEST, a nest to run on real files
 adjoint      test_ad_gpu.py                         a card of 24 GB (about 13 GB)
 adjoint      test_ad_nam_default_gpu.py             a card of 24 GB (about 13 GB)
 adjoint      test_ad_nam_default_cpu.py             a card for its card part (CuPy)

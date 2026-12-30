@@ -469,15 +469,59 @@ def memory_path(index: str | None = None) -> dict:
     return state.resolve_memory_path(want, card)
 
 
-def vram_estimate(g: dict, rows: int, cards: int = 1, index: str | None = None, path: str | None = "auto") -> dict:
-    """VRAM estimate for one card of the run. path: "fit" or "full"; "auto" = the path the forecast takes on this
-    card (memory_path); None = unknown: then the larger (full) row is used for the fit check and no pool cap is set,
+# The physics suites that run ArWen's columns (hrrrv5, rapv5: suites.row "plan") have their own radiation, state and work
+# arrays, which the model above does not hold. The breakage this prevents (0.3.5, the first release whose nest command takes
+# them): the pool was capped at the NAM physics' size, and every nest of more than about 200 x 200 cells, and every nest
+# beside its live parent, stopped with OutOfMemoryError in its second physics call with most of the card free. The work
+# arrays are as large as one tile of columns (NAMGPU_SUITE_TILE; the forecast is the same word for word), so a card with
+# less room gets smaller tiles. The numbers are the suite's own (its row's "pool"): GiB, and KB per column beyond the NAM's
+# state and per column of a tile, fitted to MEASURED_SUITE_POOL_GIB (tests/test_suite_memory.py).
+SUITE_TILES = (100000, 64000, 48000, 32000, 24000, 16000, 12000, 8000, 6000, 4000)
+TILE_ENV = "NAMGPU_SUITE_TILE"
+
+
+def column_suite() -> dict | None:
+    """The pool numbers of the run's physics suite (the environment's: every door sets it before it plans) when it runs
+    ArWen's columns, else None."""
+    from namgpu.physics import suites
+    return suites.row(suites.selected()).get("pool")
+
+
+def choices(rows: int | None = None) -> list:
+    """What a door tries from the fastest to the smallest, as vram_estimate's arguments: the radiation's rows, or for a suite
+    with its own radiation the columns of one tile. What the caller set is the only choice."""
+    if not column_suite():
+        return [{"rows": r} for r in ((rows,) if rows else RRTM_ROW_CHOICES)]
+    asked = os.environ.get(TILE_ENV, "").strip()
+    return [{"rows": rows or 8, "tile": t} for t in ((int(asked),) if asked else SUITE_TILES)]
+
+
+def pick_env(pick: dict) -> dict:
+    """The environment that makes the forecast run what was picked."""
+    e = {"NAMGPU_RRTM_ROWS": str(pick["rrtm_rows"])}
+    if pick.get("suite_tile"):
+        e[TILE_ENV] = str(pick["suite_tile"])
+    return e
+
+
+def pick_words(pick: dict) -> str:
+    return f"{TILE_ENV} {pick['suite_tile']}" if pick.get("suite_tile") else f"NAMGPU_RRTM_ROWS {pick['rrtm_rows']}"
+
+
+def vram_estimate(g: dict, rows: int, cards: int = 1, index: str | None = None, path: str | None = "auto",
+                  tile: int | None = None) -> dict:
+    """VRAM estimate for one card of the run. tile: the columns of one tile of a suite with ArWen's columns.
+    path: "fit" or "full"; "auto" = the path the forecast takes on this card (memory_path); None = unknown: then the larger (full) row is used for the fit check and no pool cap is set,
     because a cap from the wrong path's model either kills the run (too small) or protects no co-tenant."""
     mp = memory_path(index) if path == "auto" else {"path": path}
     row = VRAM_PATH[mp["path"] or "full"]
     cols = g["im"] * g["jm"] / max(1, cards)
     state = cols * row["per_column_kb"] * 1024 / 2**30
     rrtm = rows * g["im"] * row["rrtm_mb_per_row_col"] * 1e6 / 2**30
+    if tile:                                       # its own radiation and work arrays in place of the NAM's
+        su, n = column_suite(), -(-cols // -(-cols // tile))
+        rrtm = (su["fixed_gib"] - row["fixed_pool_gib"]
+                + (cols * su["per_column_kb"] + n * su["per_tile_column_kb"]) * 1024 / 2**30)
     lmem = VRAM["lmem_bytes_per_thread"] * sm_threads(index) / 2**30
     pool = state + row["fixed_pool_gib"] + rrtm + row["pool_headroom_gib"]
     # the estimate of the peak: the pool at its working size (the headroom above it is the cap's, and the door's
@@ -496,17 +540,24 @@ def vram_estimate(g: dict, rows: int, cards: int = 1, index: str | None = None, 
             "lmem_gib": round(lmem, 2), "fixed_gib": row["fixed_gib"], "memory_path": mp["path"],
             "path_fixed_gib": row["fixed_pool_gib"], "pool_limit_gib": round(pool, 2) if capped else None,
             "pool_limit_bytes": int(pool * 2**30) if capped else None, "total_gib": round(tot, 2),
-            "rrtm_rows": rows}
+            "rrtm_rows": rows,
+            **({"suite_tile": int(tile), "suite_fixed_gib": su["fixed_gib"]} if tile else {})}
+
+
+def counted_twice_gib(es) -> float:
+    """What the sum of these domains' estimates counts once too often per domain after the first: a suite's tables and
+    kernels, held once per process (parent and nest with hrrrv5: 5.30 GiB held, 6.78 GiB in the plain sum's plan)."""
+    return sum(e.get("suite_fixed_gib", 0.0) for e in list(es)[1:])
 
 
 def preflight(g: dict, cards: int = 1, rows: int | None = None, free: float | None = None,
               index: str | None = None) -> dict:
-    """Pick NAMGPU_RRTM_ROWS (largest that fits) against the measured free memory, or refuse with the numbers."""
+    """Pick NAMGPU_RRTM_ROWS or the suite's tile (largest that fits) against the measured free memory, or refuse with the numbers."""
     free = free_gib(index) if free is None else free
     tried = []
     for path in _paths_to_try(index):
-        for r in ((rows,) if rows else RRTM_ROW_CHOICES):
-            e = vram_estimate(g, r, cards, index, path=path)
+        for c in choices(rows):
+            e = vram_estimate(g, cards=cards, index=index, path=path, **c)
             tried.append(e)
             if e["total_gib"] + VRAM["margin_gib"] <= free:
                 _mark_switch(e, path)
@@ -543,8 +594,8 @@ def preflight_cards(g: dict, cards: list[str], rows: int | None = None) -> dict:
         return pf
     free = {c: free_gib(c) for c in cards}
     tried = []
-    for path, r in [(pa, r) for pa in _paths_to_try(cards[0]) for r in ((rows,) if rows else RRTM_ROW_CHOICES)]:
-        es = {c: vram_estimate(g, r, len(cards), c, path=path) for c in cards}
+    for path, r in [(pa, r) for pa in _paths_to_try(cards[0]) for r in choices(rows)]:
+        es = {c: vram_estimate(g, cards=len(cards), index=c, path=path, **r) for c in cards}
         e = max(es.values(), key=lambda x: x["total_gib"])
         tried.append(e)
         if all(es[c]["total_gib"] + VRAM["margin_gib"] <= free[c] for c in cards):

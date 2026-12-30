@@ -193,8 +193,8 @@ class Suite:
             from namgpu.nest import domain
             row = self.plan["domains"][d]
             cards, g = row["cards"], row["grid"]
-            self.cands[d] = [{c: domain.vram_estimate(g, r, len(cards), c, path=path) for c in cards}
-                             for path in domain._paths_to_try(cards[0]) for r in domain.RRTM_ROW_CHOICES]
+            self.cands[d] = [{c: domain.vram_estimate(g, cards=len(cards), index=c, path=path, **r) for c in cards}
+                             for path in domain._paths_to_try(cards[0]) for r in domain.choices()]
         return self.cands[d]
 
     def _avail(self, card: str) -> float:
@@ -236,7 +236,7 @@ class Suite:
             self.granted[w] = share
             self.waiting.remove(w)
             self.say(f"{w}: starts with {share} GiB of card {','.join(wc)} reserved ({e['memory_path']} memory path, "
-                     f"NAMGPU_RRTM_ROWS {e['rrtm_rows']}); then {round(min(avail[c] for c in wc), 2)} GiB left for others")
+                     f"{domain.pick_words(e)}); then {round(min(avail[c] for c in wc), 2)} GiB left for others")
 
     def _admit(self, d: str) -> float | None:
         """Wait until d's door can have its estimate of the card; the reserved GiB (None: no reservation)."""

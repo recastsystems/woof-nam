@@ -4,6 +4,9 @@ The NMMB dycore is the same for every suite. A suite row names (1) the NMMB conf
 (microphysics tracer table, convection, species advection, NMMB GWD), (2) the PHYSICS step plan it runs, and for
 an ArWen-physics suite (3) the ArWen selection the column seam runs (gpuwm.core.mpas_column_suite, the same seam
 gpuwm-hex uses for ArWen physics on MPAS columns). No code path keys on a suite name: a new suite is a new row.
+An ArWen suite's row sets gwdflg: its drag reads the terrain statistics init-gwd-orog builds under that key, and its plan
+does not run the NAM's own drag. (Until 0.3.5 a 3 km nest, whose configfile has gwdflg false, stopped at the first physics
+call with KeyError 'HSTDV', after the download and the whole start.)
 
 Selection: NAMGPU_PHYSICS_SUITE (set by `woof-nam run --physics-suite NAME`, inherited by ranks and children) or
 the configfile key `physics_suite:`. Unset means the table default (`nam`), and the default changes nothing:

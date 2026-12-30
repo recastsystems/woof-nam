@@ -1,6 +1,8 @@
 """Without gpuwm-hex, a run that asks for TEMPO or MYNN v6.1 stops with one line before any work; every other choice
 runs on gpuwm alone (CPU only, no card)."""
 import importlib.metadata as md
+import sys
+import types
 
 import pytest
 
@@ -46,8 +48,35 @@ def test_one_line_when_missing(no_hex):
     assert "gpuwm-hex is not installed" in msg and 'pip install "recast-woof-nam[modern]"' in msg
 
 
+def test_one_line_when_the_resources_are_missing(no_hex, monkeypatch):
+    """THE BREAKAGE THIS PREVENTS (0.3.4): a woof-nam-next preset without gpuwm-hex's physics resources built its whole start
+    (65 s in a small nest, minutes on its own grid) and stopped with a traceback."""
+    class Missing(RuntimeError):
+        pass
+
+    def resolve(key):
+        raise Missing(f"physics resource {key!r} is not installed (/x/installed.json); run `gpuwm-hex physics-resources fetch`")
+
+    monkeypatch.setattr(hexdep, "missing", lambda: None)
+    for n in ("hexcore", "hexcore.mpasphys"):
+        monkeypatch.setitem(sys.modules, n, types.ModuleType(n))
+    rb = types.ModuleType("hexcore.mpasphys.resources_build")
+    rb.PhysicsResourceError, rb.resolve_resource = Missing, resolve
+    monkeypatch.setitem(sys.modules, rb.__name__, rb)
+    monkeypatch.setattr(sys.modules["hexcore.mpasphys"], "resources_build", rb, raising=False)
+    for s in ("woof-nam-next-12km", "woof-nam-next-7p6km"):
+        with pytest.raises(SystemExit) as e:
+            hexdep.require(s, prog="woof-nam run")
+        assert "\n" not in str(e.value) and "`gpuwm-hex physics-resources fetch`" in str(e.value)
+    for s in ("nam", "hrrrv5", "rapv5"):
+        hexdep.require(s)                                          # these read none of them
+    rb.resolve_resource = lambda key: "/x"
+    hexdep.require("woof-nam-next-12km")
+
+
 def test_old_hex_is_refused_and_new_hex_passes(no_hex):
     no_hex.setattr(hexdep.importlib.util, "find_spec", lambda name, *a: object())
+    no_hex.setattr(hexdep, "missing_resources", lambda suite: None)
     no_hex.setattr(hexdep.md, "version", lambda name: "0.4.2")
     assert hexdep.missing() == "the installed gpuwm-hex is 0.4.2"
     with pytest.raises(SystemExit):

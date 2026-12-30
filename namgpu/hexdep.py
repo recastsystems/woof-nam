@@ -11,6 +11,8 @@ Two physics pieces come from gpuwm-hex 0.5.0 or newer (`pip install "recast-woof
   MYNN v6.1 PBL and surface layer: NAMGPU_PBL=mynn-v61.
 A run that asks for one of them without gpuwm-hex stops before any work, with one line naming what it asked for and
 how to install it. Before this, it fetched and built its start and then stopped at the physics start with a traceback.
+The same goes for TEMPO in the NMMB microphysics slot (NAMGPU_MP=tempo, the woof-nam-next presets) without gpuwm-hex's
+physics resources, which one command fetches (since 0.3.5; the hrrrv5 and rapv5 suites do not read them).
 """
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ import sys
 MIN = (0, 5, 0)
 NEEDS = "gpuwm-hex 0.5.0 or newer"
 INSTALL = 'pip install "recast-woof-nam[modern]"'
+FETCH = "gpuwm-hex physics-resources fetch"
 TEMPO = "tempo"           # the column microphysics config.MP_COLUMNS knows (namgpu/config.py)
 
 
@@ -52,6 +55,26 @@ def wanted(suite: str | None = None) -> list[str]:
         out.append("NAMGPU_PBL=mynn-v61 (MYNN v6.1)" if "NAMGPU_PBL" in os.environ
                    else f"--physics-suite {name} (MYNN v6.1)")
     return out
+
+
+def missing_resources(suite: str | None = None) -> str | None:
+    """None when the run needs no file of gpuwm-hex's physics resources, or has them; otherwise gpuwm-hex's own words.
+    TEMPO in the NMMB slot compiles with their maths header (phys_tempo_driver._maths)."""
+    from namgpu.physics import suites
+    t = suites.table()
+    row = t["suites"].get(str(suite or os.environ.get(suites.ENV) or t["default"]).strip()) or {}
+    mp = os.environ.get("NAMGPU_MP", str((row.get("env") or {}).get("NAMGPU_MP", ""))).strip().lower()
+    if mp != TEMPO or row.get("plan", "base") != "base" or os.environ.get("NAMGPU_TEMPO_MATHS"):
+        return None
+    try:
+        from hexcore.mpasphys import resources_build as rb
+    except ImportError:          # said by the run itself
+        return None
+    try:
+        rb.resolve_resource("physics-resources")
+    except (rb.PhysicsResourceError, OSError) as e:
+        return str(e).split(";")[0]
+    return None
 
 
 def missing() -> str | None:
@@ -91,6 +114,10 @@ def require(suite: str | None = None, prog: str = "woof-nam") -> None:
         return
     why = missing()
     if why is None:
+        why = missing_resources(suite)
+        if why is not None:
+            raise SystemExit(f"{prog}: {' and '.join(want)} needs gpuwm-hex's physics resources, and {why}. Fetch them once "
+                             f"with `{FETCH}` (about 1.3 GB), then start the run again.")
         return
     raise SystemExit(f"{prog}: {' and '.join(want)} needs {NEEDS}, and {why}. Install it with {INSTALL}. "
                      "Without it, the NAM default and every option that does not use TEMPO or MYNN v6.1 run on "

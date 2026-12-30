@@ -40,6 +40,7 @@ kept as device scalars and read at the run's existing hourly sync: no new host s
 from __future__ import annotations
 
 import json
+import os
 import pickle
 import time
 import types
@@ -72,6 +73,16 @@ STATIC_CHECK = ("FIS", "HGT_M", "SOILHGT", "SM", "ISLTYP", "IVGTYP", "VEGFRC", "
 # the lazily made entries that are state (they carry from step to step), each with why; they are carried with the
 # overlap rule (strip zero, as st.add gives a cold start).
 CARRY_LAZY: dict = {}
+# State that a physics option makes at its first call of a window, by the first letters of its fields. The option starts
+# the new window as it starts a run and then takes the kept cells of the last window (hold_late here, lay_late there):
+# until 0.3.5 the whole window started anew at each move. The values are the counts and arrays that go with them.
+LATE = {"RUC_": ("ruc_ktau", "SMC", "STC", "SH2O"), "P3_": ("arwen_mp",)}
+LATE_KEY = "moved_late"
+# The options whose start and step are one call for the whole window: they begin anew at each move, and the run says so
+# before it starts (starts_anew). By the switch that chooses them.
+ANEW = (("NAMGPU_PBL", "mynn", "the turbulence of the MYNN boundary layer"),
+        ("NAMGPU_SFC_LAYER", "mynn", "the scales of the MYNN surface layer"),
+        ("NAMGPU_LSM", "noahmp", "the canopy and snow layers of Noah-MP"))
 FRESH_ATTRS = ("boco_dir",)
 # global tables that describe the window itself (its SW corner, the source sub-window it reads): the fresh start's
 FRESH_GLOBALS = ("grid_sw", "scalars", "gfs_window", "grid_source", "static_extra")      # the new window's boundary files; the case folder is the run's own (run_forecast)
@@ -187,6 +198,55 @@ def masks(jm: int, im: int, dj: int, di: int, seam: int = SEAM_CELLS, band: int 
     seam_m = ov & (d <= seam) if (dj or di) else ov & (edge_new < seam)
     interior = ov & (edge_new >= band) & (edge_old >= band)
     return {"overlap": ov, "strip": ~ov, "seam": seam_m, "interior": interior}
+
+
+def starts_anew(env=None) -> str:
+    """One line for a run with moves: which state begins anew at each move, by name; "" when none does."""
+    env = os.environ if env is None else env
+    said = [what for key, start, what in ANEW if str(env.get(key, "")).strip().lower().startswith(start)]
+    return f"{UNIT}: at each move of the nest {' and '.join(said)} begin anew in the whole nest" if said else ""
+
+
+def hold_late(ctx, fields: dict, tables: dict, dj: int, di: int) -> None:
+    """What the options of LATE kept in the last window, for lay_late in the new one."""
+    kept = {}
+    for start, more in LATE.items():
+        names = [n for n in fields if n.startswith(start)]
+        if names:
+            kept[start] = {"fields": {n: fields[n] for n in names + [m for m in more if m in fields]},
+                           "counts": {m: tables[m] if not isinstance(tables[m], dict) else {"calls": tables[m].get("calls", 0)}
+                                      for m in more if m in tables}}
+    if kept:
+        ctx.tables[LATE_KEY] = {"shift": (int(dj), int(di)), "kept": kept}
+
+
+def lay_late(ctx, start: str) -> dict | None:
+    """The kept cells of an option's state, laid over its fresh start in the moved window and read back. Returns the counts
+    that go with them; None when the nest has not moved (or the option kept nothing)."""
+    import cupy as cp
+    held = ctx.tables.get(LATE_KEY)
+    mine = held["kept"].pop(start, None) if held else None
+    if mine is None:
+        return None
+    if not held["kept"]:
+        del ctx.tables[LATE_KEY]
+    dj, di = held["shift"]
+    jm, im = int(ctx.grid.jm), int(ctx.grid.im)
+    o_r, o_c, n_r, n_c = overlap(jm, im, dj, di)
+    both = cp.asarray(masks(jm, im, dj, di)["overlap"][n_r, n_c])
+    bad = 0
+    for n, o in mine["fields"].items():
+        f = ctx.st.fields[n]
+        if f.shape != o.shape or f.dtype != o.dtype:
+            raise SystemExit(f"{UNIT}: {n} is {f.shape} {f.dtype} in the new window and {o.shape} {o.dtype} in the last one")
+        old = cp.asarray(np.ascontiguousarray(o) if isinstance(o, np.ndarray) else o)[..., o_r, o_c]
+        f[..., n_r, n_c] = cp.where(both, old, f[..., n_r, n_c])
+        a, b = (cp.ascontiguousarray(x).view(cp.uint32) for x in (f[..., n_r, n_c], old))
+        bad += int(((a != b) & both).sum())
+    kept = int(both.sum())
+    print(f"{UNIT}: {start.rstrip('_')}: {kept} columns go on with the state they had ({len(mine['fields'])} arrays, {bad} "
+          f"words differ), {jm * im - kept} columns start here", flush=True)
+    return mine["counts"]
 
 
 # ------------------------------------------------------------------------------------------------ sets on the host
@@ -508,8 +568,13 @@ def overlay(ctx, rset: Path, dj: int, di: int, out_dir: Path | None = None, log=
                 drop_skipped(v, f"{path}/{k}")
     drop_skipped(ctx.tables, "/tables")
     drop_skipped(ctx.st.fields, "/st")
+    from namgpu.physics import suite_column
+    held = sk["tables"].pop(suite_column.STATE, None)
+    rec["suite_state"] = suite_column.hand_over(ctx, held, dj, di, from_cw=False) or ("carried" if held is not None else "")
+    late, counts = dict(sk["st"]), dict(sk["tables"])
     walk(ctx.st.fields, sk["st"], "/st")
     walk(ctx.tables, sk["tables"], "/tables")
+    hold_late(ctx, late, counts, dj, di)
     ctx.bc = walk(ctx.bc, sk["bc"], "/bc")
     # counters, flags and the clock: the set's; the new window's files: the fresh start's
     attrs = {}
@@ -548,6 +613,8 @@ def overlay(ctx, rset: Path, dj: int, di: int, out_dir: Path | None = None, log=
         f"{len(rec['set_only_dropped'])} lazy entries dropped, strip {rec['strip_cells']} cells, "
         f"geometry mismatches {sum(x['overlap_mismatch'] for x in rec['geometry'])}, static interior mismatches "
         f"{sum(x['interior_mismatch'] for x in rec['static'])}, {rec['overlay_s']} s")
+    if rec["suite_state"] not in ("", "carried"):
+        log(f"{UNIT}: {rec['suite_state']}")
     return rec
 
 

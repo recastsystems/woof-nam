@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.5
+
+- New: `woof-nam nest` takes `--physics-suite`, with the suites of `woof-nam run`.
+- New: a nest that follows a storm carries the complete state of the suites `hrrrv5` and `rapv5` over the ground it keeps.
+- New: `woof-nam nest` counts the memory these suites need and runs them in tiles when the card has less room. The forecast is the same word for word.
+- New: `--write` sets the output times of a nest beside a live parent, and `--move-nest` runs under parents of 900 and 1200 km.
+- A run with the suites `hrrrv5` or `rapv5` is carried on with its complete physics state. A resumed run keeps the physics and the output times it was started with.
+- Runs of one case with different boundaries can go on side by side.
+- Starts from HRRR, RAP and RRFS size their work arrays by each input file.
+- The TEMPO lookup tables are held once on the card for all domains of a run. `NAMGPU_MP=tempo` runs with gpuwm-hex 0.8.
+- A run that needs the physics files of gpuwm-hex names the command that brings them before anything is fetched. A number of levels that the chosen physics cannot take is refused with the setting to change.
+- `tools/card_guard` shows a kernel that writes past the end of an array on the card.
+
 ## 0.3.4
 
 - Changed: installs beside gpuwm 3.1. The requirement is now `gpuwm>=3.0.7,<3.2`; 0.3.3 asked for a gpuwm below 3.1, so pip kept gpuwm at 3.0.19. The model code is that of 0.3.3.

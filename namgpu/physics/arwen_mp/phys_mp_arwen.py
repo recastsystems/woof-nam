@@ -148,9 +148,16 @@ def run(ctx, use_radar: bool = False, nprecip: int | None = None):
             tr = st["TRACERS"]
             tab = ctx.tables.get("indx") or {}
             cold_aero = all(float(tr[int(tab[k]) - 1].max()) == 0.0 for k in ("INDX_NWFA", "INDX_NIFA") if k in tab)
+        if first and shim._p3:
+            from namgpu.nest import move  # noqa: PLC0415
+            tho, qvo = shim._p3_old()           # the last call's air: at a start, this call's
+            tho[...] = th_phy
+            qvo[...] = st["Q"] / (1.0 - st["Q"])
+            moved = move.lay_late(ctx, "P3_")   # a moved nest: the kept cells have a last call
+            ent["calls"] = int((moved or {}).get("arwen_mp", {}).get("calls", 0))
         for (w0, w1, own0, own1) in ent["bands"]:
             shim.load(w0, w1, dz8w=dz8w, rho_phy=rho_phy, p_phy=p_phy, th_phy=th_phy,
-                      p3_first=first, itimestep=ent["calls"] + 1)
+                      itimestep=ent["calls"] + 1)
             if first:
                 if cold_aero:          # a cold start: the band sees no filled overlap rows from the band before
                     shim.nwfa[...] = 0.0

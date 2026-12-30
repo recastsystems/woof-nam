@@ -83,6 +83,11 @@ def parse_center(text: str) -> tuple[float, float]:
     return out[0], out[1]
 
 
+def _suite_names() -> list[str]:
+    from namgpu.physics import suites
+    return suites.names()
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="woof-nam", description="WOOF-NAM on the GPU")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -124,6 +129,9 @@ def build_parser() -> argparse.ArgumentParser:
     n.add_argument("--spec-adv", action="store_true", help="NAM's nest value spec_adv true (each "
                    "hydrometeor species advected on its own): an --ncep-nest row sets it as NCEP ran that nest; "
                    "any other nest runs false unless this is given")
+    n.add_argument("--physics-suite", default=None, metavar="NAME",
+                   help="physics suite, a row of parm/physics_suites.json, as `woof-nam run --physics-suite` (%s); a preset's "
+                        "own grid is left aside, the nest keeps its own" % ", ".join(_suite_names()))
     n.add_argument("--rrtm-rows", type=int, default=None, help="force NAMGPU_RRTM_ROWS (default: pre-flight picks)")
     n.add_argument("--no-maps", action="store_true")
     n.add_argument("--products", nargs="?", const="auto", default=None, metavar="SET",
@@ -462,6 +470,12 @@ def main(argv=None) -> int:
         print(f"woof-nam nest: refused: --rrtm-rows {a.rrtm_rows}: radiation runs in row chunks of at least 3 rows "
               f"(the door picks from {domain.RRTM_ROW_CHOICES}); give 3 or more", file=sys.stderr)
         return 2
+    if a.physics_suite:
+        from namgpu import hexdep
+        from namgpu.physics import suites
+        os.environ[suites.ENV] = a.physics_suite          # config.load, the forecast and its children read it
+        suites.selected()                                 # an unknown name stops here, before the fetch
+        hexdep.require(a.physics_suite, prog="woof-nam nest")
     following = bool(a.follow or a.storm or a.storm_id or a.follow_config)
     if getattr(a, "member", None):
         os.environ["NAMGPU_SOURCE_MEMBER"] = str(a.member)
@@ -704,8 +718,8 @@ def main(argv=None) -> int:
     rec["preflight"] = pf
     done("preflight")
     if not pf["ok"]:
-        msg = (f"woof-nam: {'does not fit now' if a.wait_min > 0 else 'refused'}: the nest needs about {pf['tried'][-1]['total_gib']} GiB at NAMGPU_RRTM_ROWS "
-               f"{pf['tried'][-1]['rrtm_rows']} (+{domain.VRAM['margin_gib']} margin) and the card has "
+        msg = (f"woof-nam: {'does not fit now' if a.wait_min > 0 else 'refused'}: the nest needs about {pf['tried'][-1]['total_gib']} GiB at "
+               f"{domain.pick_words(pf['tried'][-1])} (+{domain.VRAM['margin_gib']} margin) and the card has "
                f"{pf['free_gib']} GiB free ({pf['card']}); estimates tried: {pf['tried']}")
         print(msg, flush=True)
         rec["refused_at_start"] = msg
@@ -716,7 +730,7 @@ def main(argv=None) -> int:
     rows = pf["pick"]["rrtm_rows"] if pf["ok"] else (a.rrtm_rows or 8)
     if pf["ok"]:
         print(f"woof-nam: pre-flight {pf.get('free_gib')} GiB free (by card {pf['free_by_card']}), estimate "
-              f"{pf['pick']['total_gib']} GiB per card at NAMGPU_RRTM_ROWS {rows}, {pf['pick']['memory_path']} memory "
+              f"{pf['pick']['total_gib']} GiB per card at {domain.pick_words(pf['pick'])}, {pf['pick']['memory_path']} memory "
               f"path, pool cap {pf['pick']['pool_limit_gib']} GiB", flush=True)
 
     # renderer: the maps tail and the sheets both draw with namgpu.io.maps.renderer() (tools/renderer/bin is
@@ -826,9 +840,9 @@ def main(argv=None) -> int:
             _write(out, rec, stages, sampler, t_all)
             return 3
         rows = pf["pick"]["rrtm_rows"]
-        env["NAMGPU_RRTM_ROWS"] = str(rows)
+        env.update(domain.pick_env(pf["pick"]))
         _pool_cap(env, rec, pf["pick"], pf.get("free_gib"))
-        print(f"woof-nam: card has room: {pf['free_gib']} GiB free, NAMGPU_RRTM_ROWS {rows}", flush=True)
+        print(f"woof-nam: card has room: {pf['free_gib']} GiB free, {domain.pick_words(pf['pick'])}", flush=True)
 
     # forecast (init + bocos + TDFI + run) and maps
     run_dir = out / "run"

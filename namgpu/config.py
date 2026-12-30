@@ -437,6 +437,31 @@ def load(configfile: Path | None = None, npsfile: Path | None = None) -> NamConf
     return cfg
 
 
+# The NAM schemes whose kernels hold exactly 60 levels a column (BMJ_LM, phys_gwd_driver.LM_KERNEL), and what turns each off.
+LEVELS_FIXED = 60
+
+
+def level_refusal(cfg) -> str:
+    """Why this run's number of levels cannot run with its physics, in one line; empty when it can.
+
+    The breakage it prevents: lm 40 or 50 with the NAM's convection or its mountain drag stopped at the first physics
+    call ("the kernel is sized for 60 levels"), after the download, the start and the boundary files. Without the two,
+    40 and 50 levels run."""
+    from .physics import suites  # noqa: PLC0415
+    lm = int(cfg.lm)
+    if lm == LEVELS_FIXED or suites.row(suites.selected(cfg.raw)).get("plan", "base") != "base":
+        return ""
+    bad = []
+    if str(cfg.convection).strip() == "bmj":
+        bad.append(("the BMJ convection (convection: bmj)", "convection: none"))
+    if cfg.gwdflg and cfg.gwd_scheme == "nam":
+        bad.append(("the NAM's mountain drag (gwdflg: true)", "gwdflg: false or --gwd off"))
+    if not bad:
+        return ""
+    return (f"{lm} levels with {' and '.join(b[0] for b in bad)}: {'its kernels hold' if len(bad) == 1 else 'their kernels hold'} "
+            f"{LEVELS_FIXED} levels. Keep lm {LEVELS_FIXED}, or set {' and '.join(b[1] for b in bad)}")
+
+
 if __name__ == "__main__":
     c = load()
     print({k: v for k, v in c.__dict__.items() if k not in ("raw", "coord_levs")})

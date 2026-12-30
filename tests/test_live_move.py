@@ -5,6 +5,7 @@ bit at every move, and a forced 0-cell move byte-identical to no move (receipts 
 import pickle
 
 import numpy as np
+import pytest
 
 from namgpu.init import slab_init
 from namgpu.nest import live_move as lm
@@ -52,3 +53,27 @@ def test_seam_band_is_kept_cells_next_to_the_strip():
     assert not (band & strip).any()
     assert band[:, 7:9].all() and not band[:, :7].any()
     assert not lm._band(strip, 0).any()
+
+
+@pytest.mark.parametrize("n", (13, 17))
+def test_a_table_as_long_as_the_reach_is_no_field(tmp_path, n):
+    """THE BREAKAGE THIS PREVENTS (30 Dec 2026): a reach of 301 x 257 cells (a 1200 km parent, 3 km nest). The MYJ tables are
+    301 long, were cut to the 109 rows of the window, and the run ended at its first move with "no overlay rule"."""
+    from types import SimpleNamespace as NS
+    owners = _envelope(tmp_path)
+    p = tmp_path / "skeleton.pkl"
+    d = pickle.loads(p.read_bytes())
+    table = np.arange(n, dtype=np.float32)
+    np.save(tmp_path / "a5.npy", table)
+    d["meta"][5] = {"owner": 5, "dev": False, "dtype": "float32", "shape": [n], "off": 0, "strides": [], "c": True}
+    d["skel"].update(st={"T": slab_init._Ref(0)}, bc={"S_T": slab_init._Ref(1)},
+                     tables={"grid": {"dxh": slab_init._Ref(3)}, "myj_herff": slab_init._Ref(5), "few": [slab_init._Ref(4)]})
+    p.write_bytes(pickle.dumps(d))
+    env, (r, c) = lm.Envelope(tmp_path, -4, -2), (slice(2, 9), slice(4, 15))
+    live = NS(st=NS(fields={"T": np.zeros((4, 7, 11))}), bc={"S_T": np.zeros((2, 4, 5, 11))},
+              tables={"grid": {"dxh": np.zeros(7)}, "myj_herff": np.zeros(n), "few": [np.zeros(7)]})
+    assert env.keep_whole(live) == 1
+    assert np.array_equal(env.cut_owner(5, r, c), table)
+    assert np.array_equal(env.cut_owner(0, r, c), owners[0][:, r, c])
+    assert np.array_equal(env.cut_owner(1, r, c), owners[1][..., c])
+    assert np.array_equal(env.cut_owner(3, r, c), owners[3][r])

@@ -107,7 +107,7 @@ class ShimState:
         return self.thb[:, None, None] + self.thp
 
     # --- NMMB -> shim, rows [j0, j1) ---
-    def load(self, j0, j1, *, dz8w, rho_phy, p_phy, th_phy, p3_first=False, itimestep=0):
+    def load(self, j0, j1, *, dz8w, rho_phy, p_phy, th_phy, itimestep=0):
         cp = self._cp
         st = self._ctx.st
         nz = self.nz
@@ -139,9 +139,6 @@ class ShimState:
                 arr[...] = tr[s - 1][J][::-1]
         if self._p3:
             tho, qvo = self._p3_old()
-            if p3_first:
-                tho[J] = th_phy[J]
-                qvo[J] = q / (1.0 - q)
             self.th_old[...] = tho[J][::-1]
             self.qv_old[...] = qvo[J][::-1]
             self.p3_itimestep = int(itimestep)

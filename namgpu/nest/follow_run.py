@@ -77,7 +77,9 @@ def history_view(out: Path, run_dir: Path) -> dict:
 
 def run(spec: dict, door: dict, log=print) -> tuple[int, dict]:
     """Returns (rc, the receipt's follow block)."""
-    from namgpu.nest import follow, track
+    from namgpu.nest import follow, move, track
+    if move.starts_anew(door["env"]):
+        print(move.starts_anew(door["env"]), flush=True)
     import os
     from namgpu.nest import domain, window as winmod
     out = Path(door["out"])            # control.json, follow-state.json, seg-<g>/, gen-<key>/ (tracker/preparer layout)

@@ -102,7 +102,54 @@ TRANSIENT_ATTRS = ("history_fields",)
 # so a set leaves them out: a set holds the same names on either memory path, with the graphs on or off, and any mode
 # (the proof mode, namgpu.ad) can step it.
 TRANSIENT_TABLES += ("step_ntsd_dev",)
+# phys-column-suite's working object: what it keeps between calls is written as suite_column.STATE beside it (Writer.write)
+TRANSIENT_TABLES += ("suite_column",)
 TRANSIENT_ATTRS += ("capturing", "_pgforce_fused_updateuv")
+
+
+#: The environment that chooses a run's physics (the words --physics-suite, --gwd, --pbl and --topo-wind set some of them).
+#: A set records what was set when it was written and a resumed run takes it (take_switches). Not here: how the kernels
+#: compute (a set resumes in the proof mode too), memory, paths, and what only a start reads.
+SWITCHES = ("NAMGPU_PHYSICS_SUITE", "NAMGPU_CONFIG_SET", "NAMGPU_MP", "NAMGPU_RADIATION", "NAMGPU_CONVECTION",
+            "NAMGPU_NTIEDTKE_SHALLOW", "NAMGPU_TURBULENCE", "NAMGPU_SFC_LAYER", "NAMGPU_PBL", "NAMGPU_LSM", "NAMGPU_GWD",
+            "NAMGPU_TOPO_WIND", "NAMGPU_BMJ_SHALLOW", "NAMGPU_MYNN_U10", "NAMGPU_MYNN_Z0", "NAMGPU_NOAHMP_OPT_RSF",
+            "NAMGPU_RRTMG_AER_OPT", "NAMGPU_RUC_URBAN", "NAMGPU_TEMPO_REFL_MELT")
+CONFIG_SET = "NAMGPU_CONFIG_SET"
+
+
+def physics_record(cfg) -> dict:
+    """What a set says of the physics it was written with: the switches of the environment and the suite."""
+    from namgpu.physics import suites
+    return {"switches": {k: os.environ[k] for k in SWITCHES if os.environ.get(k, "").strip()},
+            "suite": suites.selected(cfg.raw)}
+
+
+def _items(spec: str) -> dict:
+    return dict((s.strip() for s in item.split("=", 1)) for item in spec.split(",") if "=" in item)
+
+
+def take_switches(meta: dict, asked=()) -> str:
+    """Set the physics switches of the environment that the set `meta` was written with and this run does not name;
+    `asked`: switches a word of this run's command line sets later. Returns one line that names them, or "".
+
+    THE BREAKAGE THIS PREVENTS (0.3.4): the set kept the configfile's name only, so a run whose physics came from
+    NAMGPU_CONFIG_SET or --physics-suite went on, resumed without them, with other physics and said nothing."""
+    took = []
+    for k, was in ((meta.get("physics") or {}).get("switches") or {}).items():
+        now = os.environ.get(k, "").strip()
+        if k not in SWITCHES or k in asked or now == was:
+            continue
+        if k == CONFIG_SET:                     # key by key: what this run names wins
+            here, there = _items(now), _items(was)
+            add = {n: v for n, v in there.items() if n not in here}
+            if not add:
+                continue
+            os.environ[k] = ",".join(f"{n}={v}" for n, v in {**there, **here}.items())
+            took.append(", ".join(f"{n}={v}" for n, v in add.items()))
+        elif not now:
+            os.environ[k] = was
+            took.append(f"{k}={was}")
+    return f"physics settings of the run that wrote the set: {', '.join(took)}" if took else ""
 
 
 def transient(ctx) -> dict:
@@ -168,12 +215,15 @@ class Writer:
         """Stage the state now (stream-ordered copies into pinned memory); write it on the background thread."""
         import cupy as cp
         from namgpu.init import slab_init
+        from namgpu.physics import suite_column
         t0 = time.perf_counter()
         self.drain()                                       # previous set is on disk; the pinned buffer is free
         t_wait = time.perf_counter() - t0
         stream = ctx.stream if ctx.stream is not None else cp.cuda.get_current_stream()
         with stream:
-            jobs, header, rec = slab_init.plan(ctx, leave_out=transient(ctx))
+            held = suite_column.export(ctx)
+            jobs, header, rec = slab_init.plan(ctx, leave_out=transient(ctx),
+                                               extra_tables={suite_column.STATE: held} if held is not None else None)
             sizes = [(-(-a.nbytes // _ALIGN)) * _ALIGN for _, a in jobs]
             buf = self._buffer(sum(sizes))
             staged, keep, off = [], [], 0
@@ -237,7 +287,7 @@ class Writer:
         dst = self.root / "boco"
         dst.mkdir(parents=True, exist_ok=True)
         for f in sorted(Path(boco_dir).iterdir()):
-            if not f.is_file() or (dst / f.name).exists():
+            if not f.is_file() or f.name.endswith(".part") or (dst / f.name).exists():
                 continue
             try:
                 os.link(f, dst / f.name)

@@ -117,7 +117,7 @@ def _usage() -> str:
               "  woof-nam static cases/2025-03-14_12z/raw/nam/bgrd3d00.grib2",
               "  woof-nam run --case 2025-03-14_12z --source native --hours 24 --out runs/2025-03-14_12z",
               "  woof-nam side-by-side --help",
-              "On several cards of one machine, the same run with --cards N (same history, bit for bit):",
+              "On several cards of one machine, the same run with --cards N (same history from the same start state):",
               "  woof-nam run --case 2025-03-14_12z --source native --hours 24 --out runs/2025-03-14_12z-2c --cards 2",
               "  woof-nam compare runs/2025-03-14_12z runs/2025-03-14_12z-2c",
               "A start from a GFS forecast hour (hours 0-120, then every 3 h to 378), or at a chosen time:",

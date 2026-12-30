@@ -92,6 +92,37 @@ def test_a_good_folder_is_reused(tmp_path, monkeypatch):
     assert ctx.boco_dir == str(out)
 
 
+def test_a_folder_with_other_boundaries_is_left_alone(tmp_path, monkeypatch, capsys):
+    """Another run may be reading it: the boundaries of the cycle 6 h before go into a folder of their own, and both runs
+    find their own again. Until 0.3.5 the folder was rebuilt under the run that read it."""
+    ctx, out, calls = _folder(tmp_path, monkeypatch, GOOD)
+    before = {p.name: p.read_bytes() for p in out.iterdir()}
+    monkeypatch.setattr(sources, "boco_age_h", lambda row, cfg=None, override=None, start=None, lead=None: 6)
+    gfs_bocos.run(ctx, 3)
+    own = Path(ctx.boco_dir)
+    assert calls and own != out and own.parent == out.parent and own.name.startswith("boco-test-")
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == before
+    assert "holds other boundaries (age_h 3 -> 6)" in capsys.readouterr().out
+    gfs_bocos.run(ctx, 3)
+    assert ctx.boco_dir == str(own)
+    monkeypatch.setattr(sources, "boco_age_h", lambda row, cfg=None, override=None, start=None, lead=None: 3)
+    calls.clear()
+    gfs_bocos.run(ctx, 3)
+    assert calls == [] and ctx.boco_dir == str(out)
+
+
+def test_a_parents_boundaries_and_a_sources_do_not_share_a_folder(tmp_path):
+    out = tmp_path / "boco-x"
+    out.mkdir()
+    gfs = {"source": "gfs", "age_h": 6, "interval_h": 3, "start": "2026-11-12T15", "grid": "g"}
+    par = {"parent_run": "/p/a", "boco_interval_h": 1, "start": "2026-11-12T15", "grid": "g"}
+    assert gfs_bocos.folder_for(out, gfs) == out                    # no marker: this run's to build
+    gfs_bocos.put_text(out / "BOCO-SOURCE.json", json.dumps(dict(gfs, hours=6, files=[])))
+    assert gfs_bocos.folder_for(out, gfs) == out
+    assert len({out, gfs_bocos.folder_for(out, par), gfs_bocos.folder_for(out, dict(par, parent_run="/p/b"))}) == 3
+    assert [p.name for p in out.iterdir()] == ["BOCO-SOURCE.json"]
+
+
 def test_the_end_of_the_interval_is_checked_too(tmp_path, monkeypatch):
     """slot 2 is the tendency: a start value inside the bounds that runs to 1e5 m/s at the interval's end is caught."""
     ctx, out, calls = _folder(tmp_path, monkeypatch, GOOD)

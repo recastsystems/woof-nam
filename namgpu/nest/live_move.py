@@ -24,7 +24,8 @@ A move (LiveMover.move), between two parent steps, on the parent's stream:
   2. the kept cells: every (.., JM, IM) array of the old nest is laid over it shifted by (dj, di) nest cells, device to
      device, by the restart overlay's own rules (move.overlay: grid arrays carried on the overlap, geometry, per-row
      tables and window constants the window's own, lazily made caches dropped and rebuilt by their units, counters
-     and the clock carried); checked bit for bit (check=True);
+     and the clock carried); checked bit for bit (check=True). What a physics suite keeps between its calls goes on
+     the same way (suite_column.hand_over);
   3. the new ground (the strip, plus the old window's outermost ring where it lands inside): PD, T, Q, CW from the
      live parent at this step (NMMB PARENT_UPDATE_CHILD_PSFC / _BNDRY, the same kernels as the nest boundary, on the
      nest's own fine terrain), U and V likewise on the V points; then the cold-start derived columns there (PINT, Z,
@@ -80,6 +81,41 @@ class Envelope:
         self.meta = {int(k): v for k, v in self.d["meta"].items()}
         self.full = {k: tuple(m["shape"]) for k, m in self.meta.items() if m["owner"] == k}
         self._mm: dict = {}
+        self.whole: set = set()
+
+    def keep_whole(self, ctx) -> int:
+        """Find the arrays that are no fields of the grid: those that have the same shape in the window that runs (ctx) and
+        in the envelope. A lookup table whose length happens to be the envelope's row or column count (301 for a reach of
+        900 km at 3 km, 201 for 600 km) would else be cut like a field, and the first move refused. Returns their number."""
+        from namgpu.init import slab_init
+
+        def walk(o, live):
+            if isinstance(o, slab_init._Ref):
+                m = self.meta[int(o.k)]
+                sh = tuple(m["shape"])
+                if tuple(getattr(live, "shape", ())) == sh and (self.jme in sh or self.ime in sh):
+                    self.whole.add(int(m["owner"]))
+            elif isinstance(o, dict):
+                if hasattr(live, "get"):
+                    for k, v in o.items():
+                        walk(v, live.get(k))
+            elif isinstance(o, (list, tuple)):
+                if isinstance(live, (list, tuple)) and len(live) == len(o):
+                    for v, w in zip(o, live):
+                        walk(v, w)
+            elif isinstance(o, types.SimpleNamespace):
+                for k, v in vars(o).items():
+                    walk(v, getattr(live, k, None))
+        sk = self.d["skel"]
+        walk(sk["st"], ctx.st.fields)
+        walk(sk["bc"], ctx.bc)
+        walk(sk["tables"], ctx.tables)
+        for k, v in sk["attrs"].items():
+            walk(v, getattr(ctx, k, None))
+        return len(self.whole)
+
+    def owner_axes(self, o) -> tuple:
+        return (None, None) if o in self.whole else self.axes(self.full[o])
 
     def axes(self, shape) -> tuple:
         """(row axis, column axis) of an owner shape: the last axis of JME entries and the last of IME entries."""
@@ -97,7 +133,7 @@ class Envelope:
 
     def cut_owner(self, o, rows: slice, cols: slice) -> np.ndarray:
         h = self.mmap(o)
-        ra, ca = self.axes(h.shape)
+        ra, ca = self.owner_axes(o)
         idx = [slice(None)] * h.ndim
         if ra is not None:
             idx[ra] = rows
@@ -148,7 +184,7 @@ def load_window(ctx, env: Envelope, i0: int, j0: int) -> dict:
         o, dev = m["owner"], m["dev"]
         base = bases[(o, dev)]
         fshape = env.full[o]
-        ra, ca = env.axes(fshape)
+        ra, ca = env.owner_axes(o)
         shape = list(m["shape"])
         if k == o:
             arr = base
@@ -736,6 +772,7 @@ class LiveMover:
         (self.out / "move").mkdir(parents=True, exist_ok=True)
         self.base = Path(spec["base_config"])
         self.env = Envelope(Path(spec["envelope"]), int(spec["env_i0"]), int(spec["env_j0"]))
+        self.env.keep_whole(dom.ctx)
         cfg = dom.ctx.cfg
         self.sratio = tw.space_ratio(parent_dom.ctx.cfg, cfg)
         self.i0 = self.j0 = 0
@@ -752,7 +789,14 @@ class LiveMover:
         sph = int(round(3600.0 / float(cfg.dt)))
         n0 = int(dom.ctx.ntimestep)
         self.monitors = [mv.Monitor(dom.ctx, n0 + 1, 3 * sph, None, "no move yet (reference)")]
+        dom.ctx.own_frames = self.own_frame_within
         self.tracker.smooth = int(spec.get("smooth_cells", self.tracker.smooth))
+
+    def own_frame_within(self, n: int, k: int) -> bool:
+        """True when a frame of the mover's own (before a move, after a move) may be written in the steps n+1 .. n+k: a
+        physics suite fills the reflectivity in the call before a frame. Until 0.3.5 these frames held the last hour's."""
+        per = max(1, int(round(self.every * 60.0 / float(self.dom.ctx.cfg.dt))))
+        return n // per != (n + k) // per or any(n < f <= n + k for m in self.monitors for f in m.frames)
 
     # -- where the window may go
     def _room(self, di_p: int, dj_p: int) -> tuple:
@@ -802,6 +846,7 @@ class LiveMover:
         from namgpu.driver import Ctx, Driver
         from namgpu.io import io_history
         from namgpu.nest import coupled as cpl_mod, domain
+        from namgpu.physics import suite_column
         from namgpu.state import release_init_leftovers
         from namgpu.steps import drv_loop_limits, drv_timing_receipt as timing
         stream = self.dom.ctx.stream
@@ -835,6 +880,13 @@ class LiveMover:
             rec["window_constants_written"] = window_constants(new)
             t_o = time.perf_counter()
             ov = overlay_live(new, old, dj, di)
+            mv.hold_late(new, old.st.fields, old.tables, dj, di)
+            held, dj0, di0 = suite_column.leave(old)
+            anew = suite_column.hand_over(new, held, dj0 + dj, di0 + di, from_cw=True)
+            del held
+            if anew:
+                rec["suite_state"] = anew
+                self.log(f"{UNIT}: {anew}")
             rec["overlay_s"] = round(time.perf_counter() - t_o, 3)
             mk = mv.masks(int(g.jm), int(g.im), dj, di)
             strip = mk["strip"]
@@ -853,6 +905,7 @@ class LiveMover:
             new.hist_pin_key = getattr(old, "hist_pin_key", None)
             new.forecast_hours, new.dt = old.forecast_hours, cfg.dt
             new.history_select, new.restart_writer = old.history_select, None
+            new.outputs = old.outputs
             new.concurrent_parent, new.i_am_a_nest = True, True
             new.parent_child_time_ratio = self.dom.ratio
             new.move_monitors = []
@@ -886,13 +939,15 @@ class LiveMover:
         per_min = 60.0 / float(cfg.dt)
         n_ = int(new.ntimestep)
         sph = int(round(3600.0 / float(cfg.dt)))
-        # extra frames after the move, never on an hourly history step (two writes of one file would race)
+        # extra frames after the move, never on a history step of the run's own (two writes of one file would race)
         frames = [f for f in (n_ + int(round(m * per_min)) for m in self.spec.get("extra_frames_min",
-                                                                                   mv.EXTRA_FRAMES_MIN)) if f % sph]
+                                                                                   mv.EXTRA_FRAMES_MIN))
+                  if not (new.outputs.due(f) if new.outputs is not None else f % sph == 0)]
         for m_ in self.monitors:                  # a monitor ends at the next move (its PD before is another window's)
             m_.n1 = min(m_.n1, n_ + 1)
         mon = mv.Monitor(new, n_ + 1, int(round(60 * per_min)), mk, f"after move {self.gen}", frames=frames)
         self.monitors.append(mon)
+        new.own_frames = self.own_frame_within
         self.moves.append(rec)
         ck = rec.get("check") or {}
         self.log(f"{UNIT}: move {self.gen} at fh {fh:.2f}: {di_p:+d}, {dj_p:+d} parent cells to centre "

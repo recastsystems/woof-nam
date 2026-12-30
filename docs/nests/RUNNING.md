@@ -34,7 +34,9 @@ woof-nam nest --ncep-nest hawaiinest --source gfs --start 2026110306 --out runs/
 - **Several cards.** `--cards N` (or `--card-list 1,2,3,4`) splits the nest into rows over N cards of one machine.
   The CONUS and Alaska nests need several cards on most machines; the door's pre-flight checks the memory on each card
   before anything runs, and refuses in one line, naming what is needed, if the nest does not fit. `--wait-min M`
-  waits up to M minutes for memory on a shared card.
+  waits up to M minutes for memory on a shared card. With `--cards N` the climatology of greenness and albedo is taken
+  for 00 UTC of the start day; on one card it can be taken for another hour of that day. The two forecasts are then
+  close, not the same bits.
 - **A smoke on a small card.** `--ncep-window NXxNY[+I+J]` runs a window of NX x NY parent (12 km) cells of the nest:
   the same pole, spacing, step and physics, at a size that fits.
 

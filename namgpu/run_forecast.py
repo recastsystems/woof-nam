@@ -209,6 +209,10 @@ def memory_check(a) -> int:
     rows_try = ([int(forced)] if forced else
                 sorted({statemod.FIT_RRTM_ROWS, max(want_rows, statemod.FIT_RRTM_ROWS)}, reverse=True))
     pick = rows_try[0]
+    tiles = [c["tile"] for c in domain.choices()] if domain.column_suite() else [None]
+    if tiles[0]:
+        rows_try = rows_try[-1:]           # such a suite has its own radiation
+    tile = tiles[0]
     frees = {}
     for c in cards:
         try:
@@ -216,20 +220,24 @@ def memory_check(a) -> int:
         except (OSError, subprocess.SubprocessError, ValueError, IndexError):
             return 0                      # no nvidia-smi reading: nothing to check against (the run says so if it dies)
         fits = None
-        for rows in rows_try:
-            e = domain.vram_estimate(g, min(rows, g["jm"]), len(cards), c, path="fit")
+        for rows, t in [(r, t) for r in rows_try for t in tiles]:
+            e = domain.vram_estimate(g, min(rows, g["jm"]), len(cards), c, path="fit", tile=t)
             if e["total_gib"] <= free:
-                fits = rows
+                fits, tile = rows, min(tile, t) if t else None
                 break
         if fits is None:
             total = domain.card_total_gib(c)
             print(f"woof-nam run: refused: the {g['im']} x {g['jm']} grid needs about {e['total_gib']} GiB per card "
-                  f"({len(cards)} card{'s' if len(cards) > 1 else ''}, NAMGPU_RRTM_ROWS {e['rrtm_rows']}, the "
+                  f"({len(cards)} card{'s' if len(cards) > 1 else ''}, {domain.pick_words(e)}, the "
                   f"smallest memory path) and card {c} ({domain.card_name(c)}, {total:.1f} GiB) has "
                   f"{free:.2f} GiB free; use more cards (--cards N) or a smaller domain (woof-nam nest)", file=sys.stderr)
             return 3
         pick = min(pick, fits)
         frees[c] = free
+    if tile and tile < tiles[0]:
+        os.environ[domain.TILE_ENV] = str(tile)      # the suite and the ranks read it
+        print(f"woof-nam run: the physics run in tiles of {tile} columns, so that the card holds them; the forecast is the "
+              "same", flush=True)
     # A card of 64 GiB or more takes the full memory path by its size alone. A grid whose full path the card cannot
     # hold now (domain.full_run_gib, measured) runs the fit path instead: the same history, bit for bit. Breakage it
     # prevents: the 7.6 km North America grid on a 96 GB card died with OutOfMemoryError at 99 GB in the start filter
@@ -308,7 +316,7 @@ def main(argv=None):
                     "name the path that ran.",
         epilog="example (after woof-nam fetch --cycle 2025031412 --hours 24 --case-dir cases/2025-03-14_12z):\n"
                "  woof-nam run --case 2025-03-14_12z --source native --hours 24 --out runs/2025-03-14_12z\n"
-               "On 2 cards (the same history, bit for bit; check with woof-nam compare):\n"
+               "On 2 cards (the same history from the same start state; check with woof-nam compare):\n"
                "  woof-nam run --case 2025-03-14_12z --source native --hours 24 --out runs/2025-03-14_12z-2c --cards 2\n"
                "A GFS start (--source gfs) also needs the static fields once: woof-nam static --help.\n"
                "A start from a GFS forecast hour (after woof-nam fetch --cycle 2026111212 --lead 201 --hours 24 "
@@ -519,8 +527,13 @@ def main(argv=None):
     resume_meta = None
     if a.resume is not None and not a.maps_only:
         from namgpu import restart as rstmod
+        from namgpu.io import history_select as _hs
         a.resume = rstmod.resolve(a.resume if a.resume.is_absolute() else paths.work_root() / a.resume)
         resume_meta = rstmod.read_meta(a.resume)
+        from namgpu.physics import suites as _suites
+        took = rstmod.take_switches(resume_meta, asked=(_suites.ENV,) if a.physics_suite else ())
+        if took:
+            print(f"woof-nam run: {took}", flush=True)
         if "NAMGPU_RANK" not in os.environ and os.environ.get("NAMGPU_PREFLIGHT_DONE") != "nest":
             # (the nest door resumes its own sets through this module: it sets NAMGPU_PREFLIGHT_DONE=nest)
             why = nest_set_refusal(a.resume, resume_meta)
@@ -535,7 +548,11 @@ def main(argv=None):
         a.source = resume_meta["source"]
         a.hours = a.hours if a.hours is not None else float(resume_meta["hours"])
         hist = resume_meta.get("history") or {}
-        a.history_fields = a.history_fields or hist.get("fields")
+        # The first run's fields, and whether it named them: named fields go into every frame, the default ones only into
+        # the hourly ones. Defect fixed (0.3.5): a resumed run took them for named and wrote every half-hour frame full.
+        # A set of 0.3.4 or older does not say; there the default list counts as not named.
+        named = bool(a.history_fields) or bool(hist.get("named", hist.get("fields") not in (None, _hs.DEFAULT_PRESET)))
+        a.history_fields = a.history_fields or (hist.get("fields") if named else None)
         a.full_every = a.full_every if a.full_every is not None else hist.get("full_every")
         if a.restart_every == "0" and resume_meta.get("restart_every"):
             a.restart_every = resume_meta["restart_every"]
@@ -659,6 +676,10 @@ def main(argv=None):
     from namgpu import fast_profile
     why = fast_profile.refusal(cards=a.cards, start=a.start,
                                moving=a.move_from is not None or a.follow_control is not None)
+    if why:
+        raise SystemExit(f"woof-nam run: refused: {why}")
+    from namgpu import config as _config
+    why = _config.level_refusal(_config.load())
     if why:
         raise SystemExit(f"woof-nam run: refused: {why}")
     try:
@@ -838,6 +859,11 @@ def main(argv=None):
         _reserve_step_lmem(rec)
         rec["init"] = {"resumed_from": str(a.resume), "load": slab_init.load(ctx, a.resume)}
         rec["skipped_init"] = "all (resumed)"
+        from namgpu.physics import suite_column, suites as _suites
+        anew = suite_column.adopt(ctx, _suites.selected(cfg.raw))
+        if anew:
+            rec["init"]["suite_state"] = anew
+            print(f"woof-nam run: {anew}", flush=True)
         ctx.slab = ctx.comm = ctx.decomp = None
         ctx.case_dir = paths.case_dir(a.case)              # this machine's case folder, not the writer's
         ctx.out_dir = out
@@ -952,9 +978,9 @@ def main(argv=None):
         ctx.restart_writer = rstmod.Writer(rroot, a.restart_every_h, cfg.dt, keep=a.restart_keep, meta={
             "case": str(a.case), "case_dir": str(ctx.case_dir), "source": a.source, "hours": a.hours,
             "out": str(out), "start": f"{(ctx.start if spin is None else spin.cycle):%Y-%m-%d_%H:%M:%S}",
-            "dt": float(cfg.dt),
+            "dt": float(cfg.dt), "physics": rstmod.physics_record(cfg),
             "restart_every": a.restart_every, "restart_dir": str(rroot), "memory_path": mp["path"],
-            "history": {"fields": a.history_fields, "full_every": a.full_every},
+            "history": {"fields": a.history_fields, "full_every": a.full_every, "named": a.history_fields_named},
             "outputs": sched.meta(),
             "woof_nam": __import__("namgpu").__version__,
             "window": __import__("namgpu.nest.move", fromlist=["window_meta"]).window_meta(cfg),
@@ -1042,7 +1068,7 @@ def main(argv=None):
                          "out": str(out), "start": f"{spin.cycle:%Y-%m-%d_%H:%M:%S}", "dt": float(cfg.dt),
                          "restart_every": a.restart_every,
                          "restart_dir": None if a.restart_dir is None else str(a.restart_dir),
-                         "memory_path": mp["path"], "history": {"fields": a.history_fields, "full_every": a.full_every},
+                         "memory_path": mp["path"], "history": {"fields": a.history_fields, "full_every": a.full_every, "named": a.history_fields_named},
                          "woof_nam": __import__("namgpu").__version__}
                 rec["spinup"]["phase_a"] = spinup.phase_a_iau(ctx, drv, spin, _tdfi, out, wmeta, log)
                 spin_exec = rec["spinup"]["phase_a"]["rewind_set"]
