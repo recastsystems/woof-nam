@@ -85,8 +85,9 @@ def _band_rows(ctx, lm, jm, im) -> int:
     return max(16, min(jm, int(budget // per_row)))
 
 
-def _setup(ctx):
-    """Build the band shim once (scheme scratch is keyed by band shape, so every band reuses it)."""
+def _setup(ctx, held=None):
+    """Build the band shim once (scheme scratch is keyed by band shape, so every band reuses it). held: what a restart set
+    keeps of this entry, its count of calls; the scheme's module and the shim are not in a set."""
     from namgpu.physics.arwen_mp.shim import ShimState  # noqa: PLC0415
     amp, RunConfig = _import_arwen()
     g, cfg = ctx.grid, ctx.cfg
@@ -106,8 +107,8 @@ def _setup(ctx):
         own1 = min(own0 + nb, jm)
         w0 = min(own0, jm - nb)
         bands.append((w0, w0 + nb, own0, own1))
-    ent = {"amp": amp, "cfg": acfg, "shim": shim, "mp": mpn, "dtphs": dtphs, "init": False, "calls": 0,
-           "bands": bands}
+    ent = {"amp": amp, "cfg": acfg, "shim": shim, "mp": mpn, "dtphs": dtphs, "init": False, "calls": int((held or {}).get("calls", 0)),
+           "bands": bands, "resumed": held is not None}
     ctx.tables["arwen_mp"] = ent
     print(f"phys-mp-arwen: ArWen mp_physics={mpn} on the NMMB thompson branch, {len(bands)} row bands of {nb} "
           f"(of {jm}), dx {dx:.0f} m, dtphs {dtphs:.1f} s", flush=True)
@@ -117,7 +118,9 @@ def _setup(ctx):
 def run(ctx, use_radar: bool = False, nprecip: int | None = None):
     st, g, cfg = ctx.st, ctx.grid, ctx.cfg
     im, jm, lm = int(g.im), int(g.jm), int(g.lm)
-    ent = ctx.tables.get("arwen_mp") or _setup(ctx)
+    ent = ctx.tables.get("arwen_mp")
+    if ent is None or "amp" not in ent:
+        ent = _setup(ctx, ent)
     amp, acfg, shim = ent["amp"], ent["cfg"], ent["shim"]
 
     nphs = int(cfg.nprecip if nprecip is None else nprecip)
@@ -144,11 +147,13 @@ def run(ctx, use_radar: bool = False, nprecip: int | None = None):
 
         first = not ent["init"]
         cold_aero = False
+        carried = "NWFA2D" in st.fields         # a restart set's own surface emission
         if first and ent["mp"] == 28:
             tr = st["TRACERS"]
             tab = ctx.tables.get("indx") or {}
-            cold_aero = all(float(tr[int(tab[k]) - 1].max()) == 0.0 for k in ("INDX_NWFA", "INDX_NIFA") if k in tab)
-        if first and shim._p3:
+            from namgpu.steps.drv_tracer_index import EMPTY_SPECIES  # noqa: PLC0415  (after the filter an empty one is 1e-20)
+            cold_aero = all(float(tr[int(tab[k]) - 1].max()) <= EMPTY_SPECIES for k in ("INDX_NWFA", "INDX_NIFA") if k in tab)
+        if first and shim._p3 and not ent["resumed"]:       # a set carries the last call's air
             from namgpu.nest import move  # noqa: PLC0415
             tho, qvo = shim._p3_old()           # the last call's air: at a start, this call's
             tho[...] = th_phy
@@ -162,11 +167,15 @@ def run(ctx, use_radar: bool = False, nprecip: int | None = None):
                 if cold_aero:          # a cold start: the band sees no filled overlap rows from the band before
                     shim.nwfa[...] = 0.0
                     shim.nifa[...] = 0.0
+                if ent["mp"] == 28 and not carried:
+                    shim.nwfa2d[...] = 0.0
                 # WRF microphysics_init (module_physics_init.F, once per domain): for mp 28 thompson_init's
                 # synthetic CCN/IN profile where the aerosol tracers arrive unset (all zero on a cold start).
                 rec = dict(amp.microphysics_init(shim, acfg) or {})
                 if ent["mp"] == 28:
                     shim.store_aerosol((own0, own1))
+                    if not carried:
+                        shim.store_emission((own0, own1))
                 if own0 == 0:
                     print(f"phys-mp-arwen: init {rec}", flush=True)
             diag = amp.apply(shim, acfg, float(dtphs), refl_10cm_due=True)

@@ -118,10 +118,12 @@ CONFIG_SET = "NAMGPU_CONFIG_SET"
 
 
 def physics_record(cfg) -> dict:
-    """What a set says of the physics it was written with: the switches of the environment and the suite."""
+    """What a set says of the physics it was written with: the switches of the environment, the suite, its settings."""
+    from namgpu import config
     from namgpu.physics import suites
+    parts = config.suite_parts(cfg.raw)
     return {"switches": {k: os.environ[k] for k in SWITCHES if os.environ.get(k, "").strip()},
-            "suite": suites.selected(cfg.raw)}
+            "suite": suites.selected(cfg.raw), **({"settings": parts} if parts else {})}
 
 
 def _items(spec: str) -> dict:
@@ -150,6 +152,27 @@ def take_switches(meta: dict, asked=()) -> str:
             os.environ[k] = was
             took.append(f"{k}={was}")
     return f"physics settings of the run that wrote the set: {', '.join(took)}" if took else ""
+
+
+def physics_refusal(meta: dict, cfg) -> str:
+    """Why this run cannot go on from the set, in one line: the same suite with other settings of its schemes. Another
+    suite goes on as asked, and suite_column.adopt says that its state starts anew."""
+    was = meta.get("physics")
+    if not was:
+        return ""
+    now = physics_record(cfg)
+    if now["suite"] != was["suite"]:
+        return ""
+    old, new = was.get("settings") or {}, now.get("settings") or {}
+    # what the suite's row has on is a setting of the run too (hrrr_next): one that turns it off reads false
+    from namgpu import config
+    from namgpu.physics import suites
+    row = suites.row(now["suite"]).get("arwen_selection") or {}
+    if not any(s.get(k, row.get(k)) for s in (old, new) for k in config.SUITE_PARTS):
+        return ""
+    bad = [f"{k}: {old.get(k, 'not set')} in the set, {new.get(k, 'not set')} in this run"
+           for k in sorted(set(old) | set(new)) if old.get(k) != new.get(k)]
+    return f"the restart set was written with other physics settings ({'; '.join(bad)}): leave them out to go on" if bad else ""
 
 
 def transient(ctx) -> dict:

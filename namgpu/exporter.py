@@ -1,11 +1,12 @@
 """The GRIB2 writer `woof-nam products` drives: rw_rrfs_upp, gpuwm's Rust field-set writer (crate rw-grib2export).
 
 `woof-nam products` hands each history hour to `rw_rrfs_upp --profile-json`, which computes the derived fields and
-writes the GRIB2 file. The build with the NAM awphys profile is not in a gpuwm release yet, so woof-nam carries its
-own copy: a prebuilt Linux x86-64 binary attached to the woof-nam GitHub release named by ASSET_RELEASE, built in
-the manylinux_2_28 image gpuwm builds its own Linux bridges in (it runs on any manylinux_2_28 Linux: RHEL 8, Debian 10, Ubuntu 20.04 and later). Its exact size and
-SHA-256 are pinned below. `woof-nam fetch-bridges` (or the first `woof-nam products`) downloads it, checks both pins
-and only then installs it under ~/.woof-nam/bridges/. A file that fails a pin is deleted, never installed.
+writes the GRIB2 file. The build with the profiles of the NAM's files (awphys and the nests') is not in a gpuwm
+release yet, so woof-nam carries its own copy: a prebuilt Linux x86-64 binary attached to the woof-nam GitHub release
+named by ASSET_RELEASE, built in the manylinux_2_28 image gpuwm builds its own Linux bridges in (it runs on any
+manylinux_2_28 Linux: RHEL 8, Debian 10, Ubuntu 20.04 and later). Its exact size and SHA-256 are pinned below.
+`woof-nam fetch-bridges` (or the first `woof-nam products`) downloads it, checks both pins and only then installs it
+under ~/.woof-nam/bridges/. A file that fails a pin is deleted, never installed.
 
 Where the writer is looked for, in order:
   1. $WOOF_NAM_RW_RRFS_UPP: the path of a writer build (used as given, no pin check);
@@ -32,12 +33,12 @@ from pathlib import Path
 NAME = "rw_rrfs_upp"
 REPO = "recastsystems/woof-nam"
 # the woof-nam release whose assets carry this writer (a dev build fetches from the release it leads to)
-ASSET_RELEASE = "v0.2.1"
-# built from gpuwm f127ff79d4118a322cb144cc1a63e4e063d16d8d (crate rw-grib2export, bin rw_rrfs_upp) with Rust 1.94.0
+ASSET_RELEASE = "v0.3.6"
+# built from gpuwm 6db22041ab668a8e1848457719c202274413be09 (crate rw-grib2export, bin rw_rrfs_upp) with Rust 1.94.0
 # in quay.io/pypa/manylinux_2_28_x86_64@sha256:c2261579b9c2e5d45aa93312f73e2a302182e3e977b558581a1838d6fed3d8e6
 PINS = {
-    "linux-x86_64": {"asset": "rw_rrfs_upp-linux-x86_64", "bytes": 16850680,
-                     "sha256": "09c2dff1d8461b21577e83272bb31d07dd71d149d39a453e6f40c9d32742274f"},
+    "linux-x86_64": {"asset": "rw_rrfs_upp-linux-x86_64", "bytes": 17773120,
+                     "sha256": "c9bf691680b01e6416a6b0d3e81fd2c16eb3f00819fcba7760e589e84b60d625"},
 }
 FETCH_CMD = "woof-nam fetch-bridges"
 
@@ -209,7 +210,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         description=f"Download the GRIB2 writer `woof-nam products` uses ({NAME}, Linux x86-64) from the woof-nam "
                     f"{ASSET_RELEASE} release, and install it after checking its size and SHA-256 against the pins "
-                    f"this release carries. The same for the helper programs of `woof-nam score` (rw_asos, "
+                    f"this release carries. The same, from the release their own pins name, for the "
+                    f"helper programs of `woof-nam score` (rw_asos, "
                     f"rw_stage4) and of the UGWP drag option (rw_hex_ugwp_oro).",
         formatter_class=HelpFormatter,
         epilog=f"examples:\n  {FETCH_CMD}\n  {FETCH_CMD} --from ./{NAME}           # a copy already on disk\n"

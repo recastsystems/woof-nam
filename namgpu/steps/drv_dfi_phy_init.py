@@ -1,5 +1,8 @@
 """drv-dfi-phy-init: DIGITAL_FILTER_PHY_INIT_NMM, the physics save arrays of the digital filter.
 
+The compact path saves the same fields directly in mapped host pages, using each field's actual depth.
+The packed layout and launch counts below describe the standard path.
+
 Fortran: nmm/module_DIGITAL_FILTER_NMM.F90:650-736 (NAM nam.v4.2.11, 83df4e13c1), called from
 DOMAIN_GRID_COMP at module_DOMAIN_GRID_COMP.F90:5064 on the first filter call (FIRST_FILTER).
 Kernel: namgpu/kernels/drv_dfi_phy_init.cu (zero_save_2d, zero_save_3d).
@@ -84,6 +87,13 @@ def run(ctx):
         "tot_rank_2d": n2,
         "tot_rank_3d": n3,
     }
+
+    from namgpu.state import compact_on
+    if compact_on() and NAME_2D not in st.fields and NAME_3D not in st.fields:
+        # The compact snapshot stores exactly the levels of each field.
+        # No LM-deep device slot for shallow soil columns.
+        ctx.tables[RECORD]["snapshot"] = {}
+        return
 
     scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
     with scope:

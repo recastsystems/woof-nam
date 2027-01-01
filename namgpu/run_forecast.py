@@ -225,6 +225,18 @@ def memory_check(a) -> int:
             if e["total_gib"] <= free:
                 fits, tile = rows, min(tile, t) if t else None
                 break
+        from namgpu import compact
+        if compact.eligible(a, cfg) and compact.pick(fits is not None):
+            column = bool(domain.column_suite())
+            try:
+                compact.configure(free, column, domain.sm_threads(c))
+            except ValueError as e:
+                print(f"woof-nam run: refused: {cfg.im} x {cfg.jm} on a {domain.card_total_gib(c):.1f} GiB card, {e}",
+                      file=sys.stderr)
+                return 3
+            print(f"woof-nam run: the small form of the forecast, for {free:.2f} GiB free: the same grid, step and schemes; GRIB2 files "
+                  f"{'hour by hour' if os.environ['NAMGPU_COMPACT_PRODUCTS'] == 'beside' else 'after the forecast'}", flush=True)
+            return 0
         if fits is None:
             total = domain.card_total_gib(c)
             print(f"woof-nam run: refused: the {g['im']} x {g['jm']} grid needs about {e['total_gib']} GiB per card "
@@ -364,7 +376,7 @@ def main(argv=None):
     ap.add_argument("--hours", type=float, default=None, help="forecast length in hours (default 1)")
     ap.add_argument("--physics-suite", default=None, metavar="NAME",
                     help="physics suite, a row of parm/physics_suites.json: %s. nam (default) is NAM v4.2.11 physics "
-                         "as NCEP ran it; hrrrv5, rapv5 and the woof-nam-next presets need gpuwm-hex 0.5.0 or newer, and each preset "
+                         "as NCEP ran it; hrrrv5, rapv5, hrrr_next and the woof-nam-next presets need gpuwm-hex 0.5.0 or newer, and each preset "
                          "runs on its own grid" % ", ".join(_suite_names()))
     ap.add_argument("--out", type=Path, default=None, help="output folder (relative paths are under the work root)")
     ap.add_argument("--skip-init", default="init-fetch-case",
@@ -381,10 +393,10 @@ def main(argv=None):
                     help="with --pbl ysu: WRF topo_wind (0 off, WRF default; 1 Jimenez-Dudhia subgrid-topography "
                          "surface drag from the 30-arcsec terrain spread); sets NAMGPU_TOPO_WIND")
     ap.add_argument("--products", nargs="?", const="auto", default=None, metavar="SET",
-                    help="also write NOAA's NAM GRIB2 files while the forecast runs (<out>/products/): the awphys "
+                    help="also write NOAA NAM GRIB2 files (<out>/products/): the awphys "
                          "files on grid 218 for the 12 km parent, a nest's hiresf files on its NOAA grid (SET: "
                          "conusnest, alaskanest, hawaiinest, priconest, firewxnest, hiresf; default auto). A "
-                         "`woof-nam products --follow` process writes each hour as its history file lands "
+                         "`woof-nam products --follow` process writes each hour as its history file lands, or after the forecast on a card without room for both "
                          "(log <out>/products.log, <out>/products/DONE at the end). The run returns once DONE is "
                          "written; non-zero, with one line naming the hour, when the follower failed")
     ap.add_argument("--no-products-wait", action="store_true",
@@ -492,7 +504,11 @@ def main(argv=None):
                     help="--spinup-update nudge: nudging window ending at the cycle, hours (default 1)")
     ap.add_argument("--spinup-nudge-tau", default="1h",
                     help="--spinup-update nudge: relaxation time (default 1h)")
+    ap.add_argument("--check", action="store_true", help="estimate memory and time, e.g. --check --source gfs --hours 84")
     a = ap.parse_args(argv)
+    if a.check:
+        from namgpu import card_check
+        return card_check.check(a)
     if a.start not in ("cold", "spinup"):
         from namgpu.init import sources as _srcmod
         if a.start not in _srcmod.SOURCES:
@@ -679,7 +695,14 @@ def main(argv=None):
     if why:
         raise SystemExit(f"woof-nam run: refused: {why}")
     from namgpu import config as _config
-    why = _config.level_refusal(_config.load())
+    _cfg = _config.load()
+    if os.environ.get("NAMGPU_COMPACT") == "1":
+        from namgpu import compact
+        if not compact.eligible(a, _cfg):
+            os.environ.pop("NAMGPU_COMPACT")
+            os.environ.pop("NAMGPU_COMPACT_POOL", None)
+            os.environ.pop("NAMGPU_COMPACT_PRODUCTS", None)
+    why = _config.level_refusal(_cfg) or _config.suite_parts_refusal(_cfg, a.cards)
     if why:
         raise SystemExit(f"woof-nam run: refused: {why}")
     try:
@@ -759,6 +782,10 @@ def main(argv=None):
     why = fast_profile.refusal(filter_method=int(cfg.filter_method))
     if why:
         raise SystemExit(f"woof-nam run: refused: {why}")
+    if resume_meta is not None:
+        why = rstmod.physics_refusal(resume_meta, cfg)
+        if why:
+            raise SystemExit(f"woof-nam run: refused: {why}")
     if resume_meta is not None and resume_meta.get("dt") is not None \
             and abs(float(resume_meta["dt"]) - float(cfg.dt)) > 1e-9:
         # a set's hour is its step count times the dt it was written with: stepped at another dt, the run's hours,
@@ -780,7 +807,7 @@ def main(argv=None):
         # the saved init replaces every field: allocate only the scalars here (no 2-D/3-D/4-D arrays twice)
         st = statemod.State(g, names={k for k, v in statemod.all_specs().items() if v.rank == 0})
     else:
-        st = statemod.State(g)
+        st = statemod.State(g, forecast=cfg)
     ctx = Ctx(cfg=cfg, grid=g, st=st, stream=cp.cuda.Stream(non_blocking=True))
     if multi is not None:
         ctx.slab, ctx.comm, ctx.hist_geo_global = multi["slab"], multi["comm"], multi["geo"]
@@ -848,6 +875,12 @@ def main(argv=None):
               f"update {spin.update}", flush=True)
     mp = statemod.memory_path()
     rec["memory_path"] = mp
+    if statemod.compact_on():
+        rec["compact"] = dict(pool_bytes=int(os.environ.get("NAMGPU_COMPACT_POOL", 0)),
+                              physics_band_rows=int(os.environ.get("NAMGPU_PHYS_BAND_ROWS", 32)),
+                              tracer_batch=2, products=os.environ.get("NAMGPU_COMPACT_PRODUCTS", "after"))
+    from namgpu import devmem as _dm
+    _dm.card_turns(mp, int(cfg.im) * int(cfg.jm))      # with a GRIB2 follower beside it on a small card (cardgate)
     # the stdout line names the path only; the card size that chose it stays in the receipt
     print(f"memory path: {mp['path']} ({mp['how']})", flush=True)
     t0 = time.perf_counter()
@@ -1455,7 +1488,8 @@ def _start_products(out: Path, set_name: str = "auto", gate: bool = True) -> Non
     # follower's work in flight ends first and the forecast asks again, instead of stopping with OutOfMemoryError.
     from namgpu import cardgate, devmem
     if gate and cardgate.create(out) is not None:
-        devmem.card_gate(cardgate.Forecast(out))
+        from namgpu.state import compact_on
+        devmem.card_gate(cardgate.Forecast(out, defer=compact_on() and os.environ.get("NAMGPU_COMPACT_PRODUCTS") != "beside"))
     log = open(out / "products.log", "ab")
     global _FOLLOWER_PROC
     _FOLLOWER_PROC = subprocess.Popen(

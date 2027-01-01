@@ -139,3 +139,9 @@ def run(ctx) -> None:
         # Output stage: the one host read in this unit. Raises on any calculate_interP abort path.
         io_quasipost_interp.check_err(ctx)
     ctx.quasipost_done = True             # io-history-fields writes MEMBRANE_MSLP as the history MSLP
+    from namgpu.state import compact_on
+    if getattr(ctx, "history_stream", False) and compact_on():
+        # None of the post-level cubes is read by the history writer. Return them
+        # before it needs its own buffer and the sea-level pressure work arrays.
+        for key in ("QP_PRESTV", "QP_PRESZ", "QP_GROUND_MASK"):
+            st.fields.pop(key, None)

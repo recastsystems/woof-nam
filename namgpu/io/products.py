@@ -27,9 +27,10 @@ inventory identity against NOAA's file.
     woof-nam products --run runs/2025-03-14_12z --follow        # while the forecast runs (woof-nam run --products)
     woof-nam products --compare cases/.../raw/nam/awphys24.grib2 runs/.../products/woof-nam.t12z.awphys24.tm00.grib2
 
-Reads the history only (no CUDA context in this process); the writer needs a CUDA device (its derived records run
-on a card only, whatever --post-device says), and with none visible products stops before the first hour. Each hour
-runs as its own process; the exporter runs its own worker threads.
+The follower reads history and computes precipitation type on the card. Each hour's exporter runs in a separate
+process with its own worker threads and needs a CUDA device for its derived records. With no card visible products
+stops before the first hour. On a compact run the follower waits for the forecast to release the card and then
+builds and exports one frame at a time.
 The writer is woof-nam's pinned rw_rrfs_upp (namgpu/exporter.py): the first run downloads it from the woof-nam
 release and checks its SHA-256, or `woof-nam fetch-bridges` does that ahead of time.
 """
@@ -714,11 +715,18 @@ def wrf_frame(history: Path, dst: Path, pool=None, t=None, f=None, ps=None, gkey
 
 def _wrf_frame_write(history, dst, pool, t, f, ps, gkey, cctx, nest, jobs, shm) -> dict:
     import netCDF4
-    # the pool takes every job now (Executor.map submits them all); the precipitation types are classified here in
-    # the main process meanwhile, then the pool's results are collected
-    it = pool.map(_read_regrid_to, [(shm, j) for j in jobs]) if pool is not None else map(_read_regrid, jobs)
+    def field_jobs():
+        return pool.map(_read_regrid_to, [(shm, j) for j in jobs]) if pool is not None else map(_read_regrid, jobs)
+
+    # Normally Executor.map submits every field now to overlap precipitation type. On
+    # compact runs release its input columns first. The cloud base worker reads four
+    # whole model cubes while the other worker gathers its four bilinear corners.
+    deferred = cardgate.wait_for_forecast(Path(history).parent)
+    it = None if deferred else field_jobs()
     ptype = _ptype_carriers(history, gkey, cctx)
     mslet = _mslet_carrier(history, t, ps)
+    if deferred:
+        it = field_jobs()
     got = {name: _mapped(v) for name, v in it}
     got.update(ptype)
     got["MSLP"] = mslet
@@ -1373,6 +1381,15 @@ def _start_hour_fits(start, name: str, log=None, run_dir=None):
             log(f"woof-nam products: {name}: frame out of GPU memory, rerun {reruns} ({why})")
 
 
+def _writer_env() -> dict:
+    """The writer's environment: NAMGPU_ALL32=0 (or the proof mode) keeps its parcels and columns in 64 bits too."""
+    from namgpu import kernels
+    env = dict(os.environ)
+    if not kernels.all32():
+        env["GPUWM_BINARY32"] = "0"
+    return env
+
+
 def _rerun_on_oom(h: "_Hour", stdout: str, stderr: str):
     """(returncode, stdout, stderr, reruns) after rerunning an out-of-memory writer until it fits."""
     reruns = []
@@ -1396,7 +1413,7 @@ def _rerun_on_oom(h: "_Hour", stdout: str, stderr: str):
         shutil.rmtree(h.work / "grib2", ignore_errors=True)
         (h.work / "grib2").mkdir()
         h.gate = cardgate.hold(h.history.parent)
-        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_writer_env())
         rc, stdout, stderr = p.returncode, p.stdout, p.stderr
     return rc, stdout, stderr, reruns
 
@@ -1427,7 +1444,7 @@ def _start_hour(history: Path, out: Path, profile: str, device: str, bits: int, 
         # its start until it has exited (_finish_hour)
         gate = cardgate.hold(history.parent)
         _stamp(stamps, "writer_start")
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_writer_env())
     except BaseException:
         gate.release()
         shutil.rmtree(work, ignore_errors=True)
@@ -1561,6 +1578,9 @@ def run(run_dir: Path, out: Path | None = None, hours=None, workers: int = 2, th
     if follow:                                 # the heartbeat the run's wait reads (STATE_FILE)
         _BEAT["path"] = run_dir / STATE_FILE
         beat("waiting for history")
+    # On compact runs wait before starting any field workers. An old hour can be ready at
+    # launch on resume. The ordinary per-hour retry loop would let both contexts coexist.
+    deferred = cardgate.wait_for_forecast(run_dir)
     if set_name in (None, "auto"):
         set_name = detect_set(run_dir) or "awphys"
     ps = PSETS.get(set_name)
@@ -1672,7 +1692,8 @@ def run(run_dir: Path, out: Path | None = None, hours=None, workers: int = 2, th
             pending.remove(item)
             done(item)
 
-    with ProcessPoolExecutor(max_workers=field_workers(), mp_context=_field_context(),
+    readers = min(2, field_workers()) if deferred else field_workers()
+    with ProcessPoolExecutor(max_workers=readers, mp_context=_field_context(),
                              initializer=_die_with_parent) as fields, \
             ThreadPoolExecutor(max_workers=in_flight + 1, thread_name_prefix="products-finish") as finisher:
         while True:
@@ -1684,6 +1705,10 @@ def run(run_dir: Path, out: Path | None = None, hours=None, workers: int = 2, th
                 try:
                     if want is not None and _xtime_hour(f) not in want:
                         continue
+                    if deferred and pending:
+                        # _start_hour builds the next frame and launches its writer. Finish
+                        # the previous one first, including the host files and device buffers.
+                        done(pending.pop(0))
                     beat(f"working ({f.name})")
                     h = _start_hour_fits(lambda f=f: _start_hour(f, out, str(profile), device, bits, fields, ps=ps,
                                                                  gkey=gkey_for(f), cctx=cctx_for(f),
@@ -1711,6 +1736,11 @@ def run(run_dir: Path, out: Path | None = None, hours=None, workers: int = 2, th
             time.sleep(poll_s)
         while pending:
             done(pending.pop(0))
+    if deferred and follow and want is None:
+        # The cold run has released its CUDA context and there can be no more
+        # frames. A subset of the scheduled hours is not a complete export.
+        for missing in sorted((listed() or set()) - handled):
+            errors.append(f"{missing}: scheduled GRIB2 input missing after forecast")
     if not rows_out and not errors and not handled:
         raise SystemExit(f"{run_dir}: no history files (wrfout_d01_*)")
     rows = rows_out

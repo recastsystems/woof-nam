@@ -105,8 +105,8 @@ def hex_check() -> tuple[bool, str]:
     from namgpu import hexdep
     v = hexdep.installed()
     if v is not None:
-        return True, f"gpuwm-hex {v}: TEMPO, MYNN v6.1 and the hrrrv5, rapv5 and woof-nam-next suites can run"
-    return False, (f"{hexdep.missing()}: TEMPO, MYNN v6.1 and the hrrrv5, rapv5 and woof-nam-next suites need "
+        return True, f"gpuwm-hex {v}: TEMPO, MYNN v6.1 and the hrrrv5, rapv5, hrrr_next and woof-nam-next suites can run"
+    return False, (f"{hexdep.missing()}: TEMPO, MYNN v6.1 and the hrrrv5, rapv5, hrrr_next and woof-nam-next suites need "
                    f"{hexdep.NEEDS} ({hexdep.INSTALL}); everything else runs without it")
 
 

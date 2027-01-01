@@ -5,7 +5,7 @@ WOOF-NAM is a GPU port of NOAA/NCEP's North American Mesoscale model (NAM, nam.v
 on one NVIDIA card or on several cards of one machine. NCEP retired the NAM on 2026-11-03 12Z; this
 package keeps the model running.
 
-Distribution name `recast-woof-nam` (on PyPI: `pip install recast-woof-nam`), import name `namgpu`, command `woof-nam`, version 0.3.5.
+Distribution name `recast-woof-nam` (on PyPI: `pip install recast-woof-nam`), import name `namgpu`, command `woof-nam`, version 0.3.6.
 
 ## What it looks like
 
@@ -14,42 +14,44 @@ analysis start, the digital filter, every physics scheme on). The sheets come fr
 MRMS observed reflectivity, WOOF-NAM and the archived operational NAM 12 km forecast of the same cycle, on
 the same map frame and colour scales.
 
-![Composite reflectivity at +24 h: MRMS, WOOF-NAM, archived NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.5/docs/evidence/f024_refc_mrms_woofnam_nam.png)
+![Composite reflectivity at +24 h: MRMS, WOOF-NAM, archived NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.6/docs/evidence/f024_refc_mrms_woofnam_nam.png)
 
 *Composite reflectivity, +24 h, valid 12Z 15 Mar 2025. MRMS | WOOF-NAM | NAM. Like the NAM, WOOF-NAM wraps
 the comma head over the upper Midwest and puts the trailing line west of the observed one; neither model
 has MRMS's second band across Mississippi and Alabama.*
 
-![Composite reflectivity at +12 h: MRMS, WOOF-NAM, archived NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.5/docs/evidence/f012_refc_mrms_woofnam_nam.png)
+![Composite reflectivity at +12 h: MRMS, WOOF-NAM, archived NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.6/docs/evidence/f012_refc_mrms_woofnam_nam.png)
 
 *Composite reflectivity, +12 h, valid 00Z 15 Mar 2025. WOOF-NAM and the NAM put the same curved line with a
 40+ dBZ core over Iowa and Missouri; MRMS has it farther west, over Nebraska and Kansas.*
 
-![Total precipitation at +24 h: WOOF-NAM, archived NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.5/docs/evidence/f024_precip_total_woofnam_nam.png)
+![Total precipitation at +24 h: WOOF-NAM, archived NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.6/docs/evidence/f024_precip_total_woofnam_nam.png)
 
 *Precipitation since the start, +24 h. WOOF-NAM | NAM: the same Pacific coast, upper Midwest and Ohio
 Valley maxima.*
 
-![2 m temperature at +24 h: WOOF-NAM, archived NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.5/docs/evidence/f024_t2_woofnam_nam.png)
+![2 m temperature at +24 h: WOOF-NAM, archived NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.6/docs/evidence/f024_t2_woofnam_nam.png)
 
 *2 m temperature, +24 h. WOOF-NAM | NAM.*
 
-![2 m dewpoint at +24 h, WOOF-NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.5/docs/evidence/f024_d2m_woofnam.png)
+![2 m dewpoint at +24 h, WOOF-NAM](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.6/docs/evidence/f024_d2m_woofnam.png)
 
 *2 m dewpoint, +24 h, one of the maps every `woof-nam run` draws.*
 
-The +12 h sheets and the other maps are in [docs/evidence/](https://github.com/recastsystems/woof-nam/tree/v0.3.5/docs/evidence/).
+The +12 h sheets and the other maps are in [docs/evidence/](https://github.com/recastsystems/woof-nam/tree/v0.3.6/docs/evidence/).
 
 ## What you need
 
 - **Linux** (x86_64) with Python 3.12 or newer.
-- **An NVIDIA card with 24 GB or more for the 12 km grid; up to 85 GB on a 96 GB card without the fit.** The
-  12 km forecast needs about 21.4 GiB by the door's estimate; on a 32 GB card of compute capability 12.0 its process
-  held up to 26,180 MiB of the card over a 12 h run with 0.3.2 (the memory pool keeps what the card has room for); a
-  3 km nest of 333 x 333 points at 5.8 GB (see "Speed and memory"). On a card with less than 64 GB the run takes the 32 GB fit by itself: arrays that live inside one step are handed
+- **An NVIDIA card of 16 GB or more for the 12 km grid from GFS** (`woof-nam run --check --source gfs --hours 84 --products`
+  prints the memory and the time before anything is fetched). With about 22 GB of the card free or more the run has its
+  ordinary form: 21.4 to 22.8 GiB by the door's estimate; on a 32 GB card of compute capability 12.0 its process
+  held up to 24,348 MiB over a 6 h run, 26,039 MiB together with the program that writes its GRIB2 files. With less room
+  it takes the small form, `compact` in `--check` and in the receipt ("Speed and memory", "The 12 km forecast on a 16 GB card"). A
+  3 km nest of 333 x 333 points needs 5.8 GB. On a card with less than 64 GB the run takes the 32 GB fit by itself: arrays that live inside one step are handed
   back after their last user, the radiation working set is dropped between calls and the radiation runs in
   8-row chunks. Every physics scheme stays on. The run log and `forecast-receipt.json` name the memory path
-  that ran (`memory path: fit` or `full`); `NAMGPU_MEMORY_PATH=fit` or `full` picks one on any card.
+  that ran (`memory path: fit` or `full`); `NAMGPU_MEMORY_PATH=fit` or `full` picks one on any card, and the full path takes up to 85 GB of a 96 GB card.
   Fetching data, the static fields, maps and the side-by-side panels need no big card (the static-field
   build uses an NVIDIA card for a few seconds).
 - **Or two or more 32 GB cards of one machine** (`woof-nam run --cards N`, see "Running on more than one
@@ -73,7 +75,7 @@ woof-nam doctor                      # the card, CuPy/NVRTC, terrain and land da
 
 pip installs `recast-woof-nam` with everything a run reads inside the package: the NAM parm files, the
 NOAA radiation, CO2 and ozone fix files, the Noah tables and the CUDA kernels. It also installs
-`cupy-cuda13x[ctk]`, numpy, scipy, netCDF4, Pillow, `nvidia-nccl-cu13` (NCCL, for `--cards N`) and `gpuwm` (3.0.7
+`cupy-cuda13x[ctk]`, numpy, scipy, netCDF4, Pillow, `nvidia-nccl-cu13` (NCCL, for `--cards N`) and `gpuwm` (3.1.5
 or newer, below 3.2), which supplies the Rust GRIB2 decoder, the NetCDF writer, the map renderer `rw_wrfbatch`, the
 schemes the physics options run and the adjoint's tape and checks (`gpuwm.ad`).
 Every run reads the 30-arc-second terrain (gravity-wave drag). `woof-nam nest`, `woof-nam suite` and every grid but
@@ -93,7 +95,7 @@ NVRTC, and the identity runs in "Speed and memory" were measured under NVRTC 13.
 
 **gpuwm-hex is optional.** The base install runs the NAM default physics, every grid and nest, `woof-nam suite`,
 the GRIB2 products, maps and scores, and every physics option but two: TEMPO microphysics and MYNN v6.1. Those two,
-and the suites that use TEMPO (`hrrrv5`, `rapv5`, `woof-nam-next-12km`, `woof-nam-next-7p6km`), need gpuwm-hex
+and the suites that use TEMPO (`hrrrv5`, `hrrr_next`, `rapv5`, `woof-nam-next-12km`, `woof-nam-next-7p6km`), need gpuwm-hex
 0.5.0 or newer: `pip install "recast-woof-nam[modern]"`. Without it, a run that asks for one stops before it starts,
 with one line that says so. `woof-nam doctor` shows whether gpuwm-hex is installed.
 
@@ -131,7 +133,7 @@ that says where the files are and which fields to read differs.
 | `ifs` | ECMWF open data IFS HRES 0.1 degree | from 2026-10-20 12Z | about 9.6 h (00/12Z), 8.5 h (06/18Z) | same IFS cycle | CC BY 4.0 | real time and recent dates |
 | `era5` | ECMWF ERA5 reanalysis 0.25 degree, hourly | 00, 06, 12 or 18Z from 1940-01-01 00Z | about 6 days | ERA5 analyses | CC BY 4.0 (Copernicus) | hindcasts and case studies |
 | `rap` | NOAA RAP analysis, 13 km North America (radar-cycled) | from 2021-02-22 12Z | real time and archive | GFS cycle 6 h older; GFS outside RAP's grid and above 50 hPa | US Government | a radar-cycled start with its own clouds |
-| `hrrr` | NOAA HRRR analysis, 3 km CONUS (radar-cycled) | from 2014-07-30 18Z | real time and archive | GFS cycle 6 h older; GFS outside CONUS and above 50 hPa | US Government | CONUS starts; soil: HRRR temperature, GFS moisture by default |
+| `hrrr` | NOAA HRRR analysis, 3 km CONUS (radar-cycled) | from 2014-07-30 18Z | real time and archive | GFS cycle 6 h older; GFS outside CONUS and above 50 hPa | US Government | CONUS starts; soil: HRRR temperature, GFS moisture by default; with `hrrrv5`, `rapv5` and `hrrr_next` HRRR's own nine levels |
 | `rrfs` | NOAA RRFS v1 analysis, 3 km | from 2026-08-12 00Z | real time and archive | as `hrrr` | US Government | as `hrrr` |
 | `aifs` | ECMWF AIFS Single forecast (start: the IFS open-data analysis) | from 2025-03-14 12Z | real time and archive | AIFS forecast, every 6 h | CC BY 4.0 | AI-forecast boundaries |
 | `aigfs` | NOAA AIGFS forecast (start: the GFS analysis) | from 2025-12-01 00Z | real time and archive | AIGFS forecast, every 6 h | US Government | AI-forecast boundaries |
@@ -325,7 +327,7 @@ woof-nam run --resume runs/x/restart        # case, source, end hour and output 
   before, a resume without `--restart-every` wrote into the first run's restart folder).
 - **The physics go on.** A set records the physics the run was started with (`--physics-suite`, `--gwd`, `--pbl`,
   `--topo-wind`, `NAMGPU_CONFIG_SET` and the other scheme switches), and a resumed run takes it, so none of these words has
-  to be given again. With `hrrrv5` and `rapv5` the set also holds what these physics keep between calls: soil, snow,
+  to be given again. With `hrrrv5`, `rapv5` and `hrrr_next` the set also holds what these physics keep between calls: soil, snow,
   turbulence, radiation rates, aerosols and numbers (from 0.3.5). A set of 0.3.4 or older does not hold them; a run resumed
   from it starts them anew and says so.
 - **Cost.**
@@ -441,8 +443,8 @@ woof-nam products --compare cases/2025-03-14_12z/raw/nam/awphys06.grib2 \
   hour; if it writes nothing new for `--products-stall-s` (900 s), the run stops it and exits non-zero.
   `--no-products-wait` returns at once, for a caller that waits on `DONE` itself. `woof-nam nest --products` waits
   the same way.
-- **The exporter.** The GRIB2 writer is `rw_rrfs_upp` (gpuwm's Rust field-set writer with the NAM awphys profile),
-  a 17 MB Linux x86-64 binary attached to the woof-nam GitHub release (manylinux_2_28: RHEL 8, Debian 10,
+- **The exporter.** The GRIB2 writer is `rw_rrfs_upp` (gpuwm's Rust field-set writer with the profiles of NOAA's awphys and nest files),
+  an 18 MB Linux x86-64 binary attached to the woof-nam GitHub release (manylinux_2_28: RHEL 8, Debian 10,
   Ubuntu 20.04 and later). The first
   `woof-nam products` (or `woof-nam run --products`) downloads it into `~/.woof-nam/bridges/` and checks its size
   and SHA-256 against the pins in the package before installing it. `woof-nam fetch-bridges` does the same ahead of
@@ -535,9 +537,9 @@ woof-nam products --compare nam.t06z.conusnest.hiresf01.tm00.grib2 \
   so a nest smaller than NOAA's grid costs its own size.
 - **Packing.** Complex packing (DRT 5.3) for every nest, at NOAA's per-record scale. NOAA's Hawaii, Puerto Rico and
   fire-weather files use JPEG2000 (DRT 5.40); the records are the same, only the packing template differs.
-- **Writer.** The nest files need a `rw_rrfs_upp` built from gpuwm `woof/nam-hiresf` (two-field messages, the
-  off-grid bitmap, polar stereographic and Mercator vorticity): `rw_rrfs_upp --capabilities` lists `pair_next
-  mask_carrier`. Set `WOOF_NAM_RW_RRFS_UPP` to it; an older writer is refused in one line.
+- **Writer.** The pinned writer writes the nest files too (two-field messages, the off-grid bitmap, polar stereographic
+  and Mercator vorticity). With `WOOF_NAM_RW_RRFS_UPP` set to a build of your own, `rw_rrfs_upp --capabilities` has to list
+  `pair_next mask_carrier`; a writer without them is refused in one line.
 
 **Checked against NOAA** (3 h nests from GFS 2026-11-03 06Z on all five grids against NOAA's 06Z files of the same
 hours): every record we write has NOAA's inventory text and GRIB2 keys and comes in NOAA's order at f00-f03 (CONUS
@@ -545,7 +547,7 @@ hours): every record we write has NOAA's inventory text and GRIB2 keys and comes
 NOAA's bitmap, below), and the grid section is identical to NOAA's on all five grids. Two things a reader of NOAA's files changes: record numbers count the records in the file,
 so after the first record we leave out (CICE on the lowest model level) ours run behind NOAA's (select by inventory
 text, as `wgrib2 -match` does); and on the flight levels (305-3658 m above sea level) NOAA marks the points below the
-ground missing, where ours carry a value. [docs/nests/COMPATIBILITY.md](https://github.com/recastsystems/woof-nam/blob/v0.3.5/docs/nests/COMPATIBILITY.md) has every record
+ground missing, where ours carry a value. [docs/nests/COMPATIBILITY.md](https://github.com/recastsystems/woof-nam/blob/v0.3.6/docs/nests/COMPATIBILITY.md) has every record
 of every nest.
 
 **Not in the files** (71 records, the same in every hour and cycle, each named in `index.json` with its reason; the four
@@ -610,9 +612,79 @@ The NAM suite (`nam`) is the default. Every other scheme is an option, selected 
 |---|---|
 | `nam` (default) | the NAM v4.2.11 physics above |
 | `hrrrv5` | the RRFS v2 hrrrv5 suite on the NMMB dycore: TEMPO, MYNN-EDMF, MYNN surface layer, RUC, RRTMG, GSL drag, no deep convection. Needs gpuwm-hex (TEMPO). |
+| `hrrr_next` (experimental) | HRRR-Next: the schemes of `hrrrv5` in their newer forms with four added stages (wet hail, winter boundary layer, land flux, radiation shading). One card. Needs gpuwm 3.1.5 or newer and gpuwm-hex (TEMPO). "The HRRR-Next suite" below. |
 | `rapv5` | NOAA RAP v5 pairing on the NMMB dycore: aerosol-aware Thompson (mp28), Grell-Freitas deep convection, MYNN-EDMF, MYNN surface layer, RUC, RRTMG, GSL drag. (gpuwm pairs Grell-Freitas with Thompson, not with TEMPO, so the convection-on suite uses mp28.) Needs gpuwm-hex: it keeps TEMPO's tracer table and tables. |
 | `woof-nam-next-12km` | a preset on the NAM 12 km grid: the NAM's MYJ PBL, surface layer and BMJ convection kept; RUC land (9 levels) from HRRR's soil analysis where HRRR covers the grid and the CDF soil start elsewhere; TEMPO microphysics with melting-layer reflectivity; RTE+RRTMGP radiation; UGWP drag. Needs gpuwm-hex (TEMPO). The first run fetches the soil table of its start month and the HRRR soil classes. |
 | `woof-nam-next-7p6km` | the same preset on the NAM North America footprint at 7.6 km (`na7p6`, 1506 x 1318), with New Tiedtke convection (shallow on) in place of BMJ. On a 96 GB card the run takes the fit memory path by itself. Needs gpuwm-hex (TEMPO). |
+
+### The HRRR-Next suite (experimental, off by default)
+
+```
+woof-nam nest --center 41.6,-95.0 --size-km 1000 --size-y-km 1200 --source hrrr --start 2024052118 --hours 6 \
+              --physics-suite hrrr_next --write 30m --out runs/greenfield
+```
+
+`woof-nam run --physics-suite hrrr_next` takes it too, from any start source; in a configfile it is `physics_suite: hrrr_next`.
+It runs a convection-allowing physics set in one piece: TEMPO microphysics with wet hail, MYNN-EDMF 6.1.1 and MYNN-SFC 6.1.0
+with a winter boundary layer, the RUC land surface with refined surface fluxes, and RRTMG with the shadows of anvils and
+terrain. The name and its switches are those of gpuwm's `physics_suite = "hrrr_next"`. It is made for grids of 3 km and finer.
+
+| Part | Scheme | Added stage and its key (on in this suite) |
+|---|---|---|
+| microphysics | TEMPO | `wet_hail`: wet growth and shedding of hail, S-band reflectivity of the same spectra (`REFL_10CM`, `COMPOSITE`), largest hail diameter (`MAX_HAIL_DIAM`, m) |
+| boundary layer | MYNN-EDMF 6.1.1, with aerosol numbers mixed too | `winter_pbl`: heat, moisture and wind mixing under winter inversions |
+| surface layer | MYNN-SFC 6.1.0 | |
+| land surface | RUC, 9 levels (`ruc_version: ruc_8c9f1a8`) | `land_flux`: surface fluxes that close the energy budget |
+| radiation | RRTMG | `rad_shade`: shadows of anvils and of terrain at the surface |
+
+- Each stage can be left off by its key in the configfile or in `NAMGPU_CONFIG_SET` (`NAMGPU_CONFIG_SET=rad_shade=false`), and
+  the first three can be put on `hrrrv5`. Further keys: `wet_hail_refl_mode` (`nexrad_realistic` or `legacy`),
+  `wet_hail_refl_blend` (1.0 in this suite), `wet_hail_phys_frac` (0.25), `rad_shade_anvil_hops` (1; 0 to 16 cells),
+  `rad_shade_terrain` (true), `ruc_version` (`ruc_8c9f1a8`; `wrf_461` is `hrrrv5`'s).
+- The physics run every 2 steps (`nphs: 2`), as in the other suites. `NAMGPU_CONFIG_SET=nphs=4` runs them every 4 steps: a
+  forecast hour then takes about 0.6 of the time, and it is a different forecast. Over Iowa on 21 May 2024, to +6 h, the two
+  score alike beside radar, rain gauges and stations; every 4 steps has fewer strong cells at +6 h (echo above 35 dBZ over 0.38
+  of radar's area, 0.42 with every 2).
+- Speed and memory: 343 x 400 cells of 3 km and 60 levels from HRRR to +6 h on one 32 GB card of compute capability 12.0, input
+  on disk, without maps: 41 s a forecast hour, 4.7 min for the whole run with its start, about two minutes more the
+  first time (the kernels are compiled once), 13.4 GiB of the card. A 16 GB card with 14.3 GiB free runs the same grid in tiles:
+  112 s a forecast hour, a peak of 12.9 GiB. `hrrrv5` and `rapv5` ask for 14.9 GiB free at this size.
+- The whole 12 km grid on one card: from GFS (`woof-nam run --source gfs --physics-suite hrrr_next`) with 22 GiB of the card free, in the
+  small form ("The 12 km forecast on a 16 GB card"); the ordinary form asks for 52.7 GiB. On an RTX 5090 with 23.4 GiB free the run
+  held at most 19.6 GiB and took 3.1 min a forecast hour. The first physics call takes minutes the first time: the kernels are
+  compiled and the aerosol climatology (147 MB) is fetched, once.
+- Radiation shading reaches 32 rows, so with it `--cards 2` and more is refused by name; with `rad_shade=false` the suite runs on
+  several cards.
+- Restarts, moving nests and nests beside a live parent work as with `hrrrv5`.
+- It needs gpuwm 3.1.5 or newer. With an older one the run stops before it fetches anything and says so.
+
+### How `hrrrv5`, `rapv5` and `hrrr_next` start and run
+
+These three run gpuwm's schemes on the NAM's grid. What they do by default, and the switch for each:
+
+| | default | switch |
+|---|---|---|
+| the start's cloud, rain and snow (HRRR, RAP, RRFS or a parent) | kept: the first maps already hold the storms that are there | `start_water: false` |
+| soil, from an HRRR, RAP or RRFS start | that model's own nine levels, temperature and moisture | `start_soil_levels: 4`: four layers, with GFS moisture from an HRRR start |
+| soil water, from a GFS, GEFS, ECMWF or ERA5 start or a parent run with the NAM's Noah soil | placed on RUC's soils: as wet between wilting point and field capacity as in the source | `start_soil_rescaled: false`: the source's numbers |
+| kernels | gpuwm's 32-bit forms | `GPUWM_FAST_DEFAULTS=0`: the ordinary kernels, without the three corrections of radiation below |
+| gpuwm's corrections of the land surface, the microphysics and the clouds radiation sees | on, as in gpuwm's own runs | each by its name in gpuwm's docs/regional-fast.md, such as `GPUWM_RUC_GROUND_COVER=0` |
+
+- The first three are configfile keys, or words of `NAMGPU_CONFIG_SET` (`NAMGPU_CONFIG_SET=start_water=false,start_soil_levels=4`). `--soil-from` of `woof-nam run`
+  (or `NAMGPU_SOIL_FROM`) picks another soil: `gfs`, or `gfs-moisture` for GFS moisture alone.
+- `NAMGPU_AS_RELEASE=0.3.5` takes all of them back together: `hrrrv5` and `rapv5` then give the words of 0.3.5.
+- Among the corrections: plants insulate the soil from the skin, dew enters the soil once, melted snow and the water a full canopy sheds
+  reach the ground, and radiation takes the ice, the resolved cloud and the start's cloud at their own sizes (`GPUWM_ICE_SIZE`,
+  `GPUWM_MYNN_RESOLVED_CLOUD`, `GPUWM_START_SIZES`). Until 0.3.5 `hrrrv5` and `rapv5` ran without them.
+- `TSLB`, `SMOIS`, `SH2O` and `CANWAT` in the history are RUC's own soil and canopy water, as means over the four layers of the file.
+- Nine soil levels take 0.02 GiB more of the card than four (`hrrrv5`, 343 x 400 x 60).
+- Nine levels against four, `hrrr_next` at airport stations at +6 h: the mean error of the 2 m temperature 3.4 against 4.1 °F over Iowa
+  (21 May 2024) and 2.7 against 3.2 °F over Oklahoma and Kansas (6 May 2024), of the dew point 3.1 against 3.9 and 3.3 against
+  4.0 °F. The rain score of `hrrrv5` (0.1 inch in 6 h, equitable threat score) was 0.46 against 0.45 on the first day and 0.40
+  against 0.43 on the second.
+- The 32-bit forms on the same grid and card: `hrrrv5` 27 s a forecast hour and 15.9 GiB (42 s with the ordinary kernels),
+  `rapv5` 27 s and 19.1 GiB (144 s). Radar, rain and station scores to +6 h are those of the ordinary
+  kernels.
 
 Single slots, each beside the NAM's other schemes:
 
@@ -639,7 +711,7 @@ What each option needs beyond the base install:
   (`NAMGPU_TEMPO_LOOKUP=<dir>` names a folder that holds them instead).
   The configfile key `tempo_version: v3.0.3` also selects the older version; `NAMGPU_TEMPO_VERSION` takes precedence.
   Both versions use the installed hex physics-resource packet's TEMPO maths header and shared lookup tables.
-  `NAMGPU_TEMPO_REFL_MELT=0` explicitly selects the older reflectivity diagnostic. The frozen `nam` default does not run TEMPO.
+  `NAMGPU_TEMPO_REFL_MELT=0` explicitly selects the older reflectivity diagnostic. The `nam` default does not run TEMPO.
 - MYNN v6.1 (`NAMGPU_PBL=mynn-v61`): gpuwm-hex 0.5.0 or newer (its MYNN v6.1 port).
 - RUC with HRRR static soil classes: the BNU soil set in the geog folder. A run fetches it (8 MB) into the first geog
   root if it is missing; to stage it ahead, `gpuwm fetch-geog --datasets bnu_soiltype_top --root ~/WPS_GEOG`.
@@ -649,7 +721,7 @@ What each option needs beyond the base install:
   once per grid and month; `woof-nam fetch-bridges` stages the prebuilt program, and the first run that needs it
   downloads it.
 
-Each option was run as one scored 12 h arm beside the frozen NAM (2026-01-23 12Z, GFS start, CONUS ASOS, MRMS and Stage IV); with every option off the forecast is the frozen NAM's, bit for bit. `woof-nam score` (below) scores any run the same way.
+Each option was run as one scored 12 h arm beside the default (2026-01-23 12Z, GFS start, CONUS ASOS, MRMS and Stage IV). With every option off the physics is the NAM's, computed in 32 bits ("Fast arithmetic" below; `NAMGPU_FAST_KERNELS=0` runs the released kernels). `woof-nam score` (below) scores any run the same way.
 
 ## Score against observations
 
@@ -665,6 +737,37 @@ observation readers `rw_asos` and `rw_stage4` are release assets: `woof-nam fetc
 score that needs one downloads it, checked against the pins in the package. Sheets are drawn by gpuwm's Rust renderer.
 
 ## Speed and memory
+
+### The 12 km forecast on a 16 GB card
+
+```sh
+woof-nam run --check --source gfs --hours 84 --products                       # memory and time, before anything is fetched
+woof-nam run --case 2026-12-29_12z --source gfs --hours 84 --products --no-maps
+```
+
+- `--check` reads the settings and the card's free memory. It needs no case, no writer and no output folder; give it the
+  forecast's own options, the physics too. Without a visible card it prints the estimates of both forms. When a visible card has
+  too little room it ends with status 3. The times are estimates: the disk, the bus and the kernels' first compilation move them.
+- A cold 954 x 835 x 60 start from GFS on one card takes the small form where the ordinary one does not fit. The grid, the step,
+  the schemes and the precision stay the same. Arrays of a step are released at their last use, the tracers move two species at a time, the
+  column physics and the radiation run in bands of rows, and the filter's sums and a few fields lie in the computer's own memory
+  (3 GB of it, page-locked). `forecast-receipt.json` then has an entry `compact`. With `hrrr_next` the small form
+  needs about 22 GiB of the card, and what these physics keep between calls (9 GB) lies in the computer's memory.
+  With `hrrr_next`, `hrrrv5` and `rapv5` the small form writes what the ordinary form writes, word for word (343 x 400 x 60 from GFS, to
+  +2 h). Measured on the whole 12 km grid from GFS on an RTX 5090, one hour, planned for 22 GiB free: `hrrrv5` held at most
+  20.2 GiB of the card and `rapv5` 21.0 GiB; the first forecast hour took 2.4 and 2.7 min, and 9 and 12 GB lay in the
+  computer's memory. Both ask for 22 GiB free: a 24 GB card with nothing else on it. For `hrrr_next` see "The HRRR-Next suite".
+- The GRIB2 files of `--products` come hour by hour beside the forecast where the card has room for one of their two steps, as a 16 GB
+  card without a screen has; the two then take turns. With less room they are made after the forecast, and the history files stay on the
+  disk until then: about 1.4 GB an hour.
+- Measured on an RTX 5070 Ti (16 GB) with nothing else on it, from GFS of 29 December 2026 12Z: 84 h with hourly history and its 85 GRIB2 files in
+  68.8 minutes, at most 14,973 MiB of the card with the GRIB2 program, 9.1 GiB of the computer's memory; a GRIB2 file stood 9 to 15 s after its
+  history file. On one RTX 5090 both forms wrote the same history values and the same GRIB2 files, byte for byte (6 h); the small form
+  writes the same GRIB2 files on an RTX 5090 and on the RTX 5070 Ti (6 h).
+- `NAMGPU_COMPACT=0` keeps the ordinary form, `NAMGPU_COMPACT=1` asks for the small one. Restarts, saved starts, moving windows and
+  runs on several cards keep the ordinary form.
+
+### Earlier measurements
 
 One 96 GB card (full memory path), fresh clone and wheel install, 2025-03-14 12Z native start:
 - **Digital filter (TDFI):** 70.7 s (150 backward and 150 forward steps of 8 s), before the forecast, as the
@@ -686,7 +789,8 @@ peaked where the last column says.
 | 3 km nest (333 x 333 x 60) | 32 GB card (shared) | 3 h, GFS 2025-03-14 12Z | 5,778 MiB | 8,654 MiB | - |
 | 3 km nest (100 x 100 x 60) | 32 GB card (shared) | 1 h, GFS 2025-03-14 12Z | 3,322 MiB | 4,306 MiB | - |
 
-- **Smallest card each grid fits:** the 12 km grid a 24 GB card (the run above; on a 24 GB card the column physics
+- **Smallest card each grid fits:** the 12 km grid a 16 GB card from GFS (the small form above), and a 24 GB card from any start (the
+  run in the table; on a 24 GB card the column physics
   works in row bands by itself when a whole-domain call would not fit, with the same output); the 333 x 333 nest (and up to
   about 415 x 414, measured) an 8 GB card (below) and the 100 x 100 nest a 4 GB card, from its peak.
 - **What the peak holds:** 2.44 GiB of it, on a 32 GB card, is the local memory the GPU reserves for the step
@@ -823,6 +927,12 @@ list as `namgpu.kernels.FAST_MATH_MEMBERS`; a test checks the two against each o
 - `coriolis-uv-fused` (level 1): the fused Coriolis and horizontal momentum advection.
 - `optional-schemes-binary32` (level 1): the optional schemes' binary64 arithmetic in binary32 (Grell-Freitas, YSU,
   the revised surface layer, UGWP orography).
+- `tracer-sums-binary32` (level 1): the tracer limiter's sums over the domain as pairs of floats (about 48 bits), its
+  correction in binary32.
+- `sines-binary32` (level 1): the loop's sines and cosines without the library's binary64 branch for huge arguments.
+- `tables-binary32` (level 1): the solar constant, the aerosol climatology, the short-wave table and the decoded GRIB2
+  values as binary32 on the card.
+- `products-binary32` (level 1): the membrane sea-level pressure and the precipitation type of the GRIB2 products.
 - `long-step` (level 2): on the 12 km parent, a step of 27 3/11 s in place of 25 s (132 steps an hour).
 - `physics-every-6` (level 2): on the 12 km parent, turbulence, surface, convection and microphysics every 6 steps in
   place of 2.
@@ -831,6 +941,19 @@ list as `namgpu.kernels.FAST_MATH_MEMBERS`; a test checks the two against each o
 - `radiation-coarse-2x2` (level 2): radiation on every second row and column (477 x 418 columns), its heating rates
   and fluxes interpolated back to the full grid.
 <!-- /fast-members -->
+
+With these the forecast loop of the NAM's own physics and the fields woof-nam computes for its products run no 64-bit
+arithmetic on the card (a test fails, naming the kernel, when one comes back). `NAMGPU_ALL32=0` takes the last four back: a
+run with the NAM's physics is then 0.3.5's default run, word for word. `NAMGPU_AS_RELEASE=0.3.5` does the same for every
+suite 0.3.5 had. What stays in 64 bits, each once before the first step (`namgpu.kernels.F64_KEPT`):
+- `init_static_build`: where each model point lies in the 30-arcsecond land and terrain data. In 32 bits the points move
+  by metres, and one beside a pixel's edge takes other land.
+- `init_vcoord_recover`: the least-squares fit of the model levels, sums over 800,000 columns.
+- `init_grid_consts`, `init_grid_geo`, `init_gwd_orog`, `phys_gwd_init` and the option `phys_ugwp_oro`: only the
+  library's sine, whose 64-bit branch never runs for these angles; left alone so that the grid keeps its words.
+- `phys_rad_radconst`: no forecast launches it.
+- where each model point lies in the start's own grid (CuPy expressions of `gfs_start`, `source_grids`, `soil_start`,
+  `init_grid_geo`): the positions, as for the land data.
 
 Where the default is not level 1: the proof mode (`NAMGPU_FAST_KERNELS=0`) runs the released kernels, and every adjoint
 door takes the released arithmetic for the rest of its process, because the derivatives are of that step. Level 1 or 2
@@ -907,7 +1030,8 @@ What happens:
    memory when there is none.
 4. **Sums over the whole domain are made the same on any number of cards**: each card sums its own rows in a
    fixed order, the row sums are gathered, and every card adds them in row order 1..JM. One card uses the same
-   code, so a forecast gives the same bits run after run.
+   code, so a forecast gives the same bits run after run. Between two computers that holds with the same C library: the grid
+   and the start's tables use its 32-bit functions, and glibc 2.39 and 2.43 round some of them differently.
 5. **History is one file per hour, as on one card.** Each card hands its owned rows to a pool of writer processes
    (`--hist-workers`, default 4) through `/dev/shm`, which writes `wrfout_d01_<valid time>`; maps follow as usual.
    `<out>/forecast-receipt.json` lists ms/step, memory and the non-finite census per card; `<out>/rank<r>.log` is
@@ -966,8 +1090,8 @@ Each nest writes NOAA's nest files (`woof-nam.tHHz.<nest>.hiresfFF.tm00.grib2`) 
 On the 4-card CONUS check (woof-nam 0.2.0, 4 cards of 96 GB, `woof-nam suite --cycle 2026012312 --domains
 12km,conusnest --hours-cap 6`) each CONUS GRIB2 file was public 65-80 s after its history hour was written, and
 writing products beside the run cost the four CONUS ranks about 14 % (9.4-9.7 s per forecast hour) from hour 3 on.
-[docs/nests/RUNNING.md](https://github.com/recastsystems/woof-nam/blob/v0.3.5/docs/nests/RUNNING.md) covers every nest, the fire-weather point, card layouts and the output
-folders; [docs/nests/COMPATIBILITY.md](https://github.com/recastsystems/woof-nam/blob/v0.3.5/docs/nests/COMPATIBILITY.md) compares the files with NOAA's record by record.
+[docs/nests/RUNNING.md](https://github.com/recastsystems/woof-nam/blob/v0.3.6/docs/nests/RUNNING.md) covers every nest, the fire-weather point, card layouts and the output
+folders; [docs/nests/COMPATIBILITY.md](https://github.com/recastsystems/woof-nam/blob/v0.3.6/docs/nests/COMPATIBILITY.md) compares the files with NOAA's record by record.
 
 ## 3 km nests anywhere
 
@@ -999,21 +1123,21 @@ Three whole 48 h runs, each 286 x 334 x 60 points at 3 km (1,000 km square), on 
 Most of the door time beyond the forecast goes on the download (GFS 7 min) and on drawing the referee
 sheets. All three runs stayed finite to +48 h.
 
-![Composite reflectivity, MRMS | WOOF-NAM 3 km nest | WOOF-NAM 12 km parent, +6 to +24 h](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.5/docs/nests/conus-parent-refc-f06-f24.png)
+![Composite reflectivity, MRMS | WOOF-NAM 3 km nest | WOOF-NAM 12 km parent, +6 to +24 h](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.6/docs/nests/conus-parent-refc-f06-f24.png)
 
 *Squall line, 2025-03-14 12Z (columns: MRMS, the 3 km nest, the 12 km parent; rows: +6, +12, +18, +24 h). The
 nest draws the overnight line as one continuous band on about the axis MRMS has. The parent has a chain of
 separate cells there. FSS at >= 40 dBZ (40 km window) is 0.24 for the nest and 0.15 for the parent at +18 h.
 Two nest defects are visible from +12 h: echo along the boundary rows, and banded echo ahead of the line.*
 
-![2 m temperature, WOOF-NAM 3 km Japan, +6, +12, +24 and +48 h](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.5/docs/nests/japan-gfs-t2m-f06-f48.png)
+![2 m temperature, WOOF-NAM 3 km Japan, +6, +12, +24 and +48 h](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.6/docs/nests/japan-gfs-t2m-f06-f48.png)
 
 *Japan from GFS, 2026-11-02 18Z. The nest resolves valley, terrain and coastal structure that GFS 0.25 does
 not have. Against 17-28 Japanese METARs, its 2 m temperature RMSE is 1.57, 1.93 and 1.82 C at +6, +12 and
 +24 h (GFS: 1.42, 2.28, 2.50) and 1.40 C at +48 h (GFS 0.97). Its 2 m dewpoint over interior Honshu is too dry
 (-1.35 C at +48 h).*
 
-![ECMWF IFS 0.25 analysis | WOOF-NAM 3 km | ECMWF IFS 0.25 forecast, 2 m T, 2 m dewpoint, 10 m wind, MSLP and 6 h precipitation](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.5/docs/nests/europe-ifs-sheets-f12-f48.png)
+![ECMWF IFS 0.25 analysis | WOOF-NAM 3 km | ECMWF IFS 0.25 forecast, 2 m T, 2 m dewpoint, 10 m wind, MSLP and 6 h precipitation](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.6/docs/nests/europe-ifs-sheets-f12-f48.png)
 
 *Southern Germany and the Alps from IFS 0.1, 2026-11-02 12Z (columns: the IFS analysis, the 3 km nest, the
 IFS forecast). Against 139-147 METARs, the nest's 10 m wind matches IFS (lower RMSE at 9 of 12 leads). Its
@@ -1112,7 +1236,7 @@ woof-nam nest --follow tc --storm-id 2024225N22135 --size-km 1000 --res-km 3 --s
     static fields, start and boundaries.
   - The new window is the old one shifted by whole grid cells. Where the two overlap, the nest keeps its own
     state. The new strip starts from the source, filtered by the same digital filter a fresh start gets.
-  - With `--physics-suite hrrrv5` or `rapv5` the overlap also keeps what those physics hold between calls (soil,
+  - With `--physics-suite hrrrv5`, `rapv5` or `hrrr_next` the overlap also keeps what those physics hold between calls (soil,
     snow, turbulence, aerosols and numbers, radiation).
 - The receipt's `follow` block records every fix, every move, and the first 6 steps after each move. Maps and
   sheets follow the window. `tools/follow_lead_sheets.py` draws a lead's maps beside the move history up to it, and
@@ -1144,12 +1268,12 @@ On the first step after a move, the window-mean surface-pressure tendency is 5-9
 It is back to 1.1-1.7x within the hour. Vertical motion along the old edge and in the new strip stays at its
 level before the move, and no waves spread inward from the old edge.
 
-![Typhoon Ampil, WOOF-NAM 3 km moving nest at +48 h: composite reflectivity, MSLP, every window with the best track, track and pressure error](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.5/docs/nests/ampil-follow-f48.png)
+![Typhoon Ampil, WOOF-NAM 3 km moving nest at +48 h: composite reflectivity, MSLP, every window with the best track, track and pressure error](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.6/docs/nests/ampil-follow-f48.png)
 
 *Typhoon Ampil from GFS, 2024-08-15 12Z, +48 h. The window moved four times (+6, +18, +30 and +42 h). At +48 h
 the storm and its rain shield are near the centre of the window.*
 
-![Ampil track and central pressure: best track, two moving nests and two static nests](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.5/docs/nests/ampil-follow-vs-static-track.png)
+![Ampil track and central pressure: best track, two moving nests and two static nests](https://raw.githubusercontent.com/recastsystems/woof-nam/v0.3.6/docs/nests/ampil-follow-vs-static-track.png)
 
 *Ampil track and central pressure every 6 h. The static nest centred on the storm at the start loses it at
 +30 h; from then on its pressure minimum is on the window edge (1004 hPa at +48 h). The static nest centred near
@@ -1215,7 +1339,7 @@ for) covers WOOF-NAM's default NAM suite without convection: RRTM, MYJ, Noah, Fe
 or off; BMJ is refused by name, so its forecast runs with `convection=none`. It is offered on CUDA compute
 capability 12.0 and 8.9 and refused by name below that. Asked for without that name, the NAM suite is refused,
 naming each scheme. A forecast that does not call them runs exactly as before. What is differentiated, held and
-approximated, and what the checks found: [docs/adjoint.md](https://github.com/recastsystems/woof-nam/blob/v0.3.5/docs/adjoint.md).
+approximated, and what the checks found: [docs/adjoint.md](https://github.com/recastsystems/woof-nam/blob/v0.3.6/docs/adjoint.md).
 
 ```
 woof-nam adjoint-test                                            # built-in 32x32x60 test state, no download
@@ -1233,7 +1357,7 @@ From PyTorch (experimental, opt-in; it moves the CUDA wheels to PyTorch's 13.2, 
 the `woof-nam` engine, so `gpuwm.ad.torch.EngineModel.from_case("woof-nam", ...)` runs the covered suite's step
 under `torch.autograd` (forward the engine's own steps, backward `namgpu.ad.Adjoint`), and
 `python -m namgpu.ad.torch_check RUN_DIR` runs the front's checks on a real nest's restart set
-([docs/adjoint.md](https://github.com/recastsystems/woof-nam/blob/v0.3.5/docs/adjoint.md), "From PyTorch").
+([docs/adjoint.md](https://github.com/recastsystems/woof-nam/blob/v0.3.6/docs/adjoint.md), "From PyTorch").
 
 ## Layout
 
@@ -1255,7 +1379,7 @@ CONTRACT.md        array layout, step order, kernel convention, done rule
 ## Known gaps
 
 - **NOAA's nests:** the five NAM nests run as NCEP's rows (`woof-nam nest --ncep-nest`, and `woof-nam suite`
-  for a whole cycle; [docs/nests/RUNNING.md](https://github.com/recastsystems/woof-nam/blob/v0.3.5/docs/nests/RUNNING.md)). Each nest takes its start and boundaries from
+  for a whole cycle; [docs/nests/RUNNING.md](https://github.com/recastsystems/woof-nam/blob/v0.3.6/docs/nests/RUNNING.md)). Each nest takes its start and boundaries from
   the 12 km run's hourly history, not from NCEP's in-executable coupling, and the fire-weather nest from the 12 km run
   rather than from the 3 km nest. In the nest files, flight-level records carry values below the ground where NOAA's
   are missing, and cloud ice is not written (71 records in all, docs/nests/COMPATIBILITY.md).

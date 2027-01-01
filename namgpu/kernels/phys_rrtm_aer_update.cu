@@ -141,6 +141,9 @@
 #define JMXAE 37   // physparam: num of lat-points in glb aeros data set (radiation_aerosols_nmmb.f:241)
 #define NXC    5   // physparam: num of max components in a profile (radiation_aerosols_nmmb.f:237)
 
+#ifdef NAMGPU_ALL32
+// filled where the file is read (phys_rrtm_aer_update.py)
+#else  // NAMGPU_ALL32
 extern "C" __global__ void aer_trop_fill(
     const int*    __restrict__ rec_idx,   // [JMXAE][IMXAE][NXC] raw component index of the month
     const double* __restrict__ rec_cmix,  // [JMXAE][IMXAE][NXC] raw component mixing ratio of the month
@@ -169,3 +172,4 @@ extern "C" __global__ void aer_trop_fill(
     out_cmixg[base + NXC - 1] = tem;                   // make sure all components add to 1
     out_denng[2 * cell + 1] = (kprf >= 6) ? rec_cmix[base + NXC - 1] : 0.0;  // f_zero otherwise
 }
+#endif  // NAMGPU_ALL32

@@ -271,6 +271,8 @@ class Driver:
         from .physics import suites  # noqa: PLC0415
         self.physics = suites.physics_plan(ctx.cfg, physics_plan(ctx.cfg))   # the run's suite (base plan for nam)
         self.groups = (("first", FIRST_STEP), ("dyn", DYNAMICS), ("phys", self.physics), ("diag", DIAGNOSTICS))
+        from .state import compact_on
+        self.compact = compact_on()
         self._last_use = None
         self._phys_lu = None
         self.plan = FIRST_STEP + DYNAMICS + self.physics + DIAGNOSTICS
@@ -569,7 +571,11 @@ class Driver:
 
     def _run_entries_eager(self, entries, multi, _fit, _spill, halo, name):
         ctx = self.ctx
+        batched_until = -1
         for _pos, entry in enumerate(entries):
+            if _pos <= batched_until:
+                self._release_dyn(_pos)
+                continue
             uid, key = entry[0], entry[1]
             if ((uid == "drv-halo-exch" and multi is None)          # one card: no exchange, plan as before
                     or self.units[uid]["mode"] == "skip" or not self._due(key)
@@ -585,6 +591,12 @@ class Driver:
             # optional third element: kwargs (INDX_* tracer ranges, icltend, branch, bucket block, halo row)
             kw = ({k: (v if k in ("branch", "x") else self._resolve(v)) for k, v in entry[2].items()}
                   if len(entry) > 2 else {})
+            if self.compact and multi is None and name == "dyn" and uid == "dyn-adv2-q2-mid":
+                from .compact import tracer_batches
+                batched_until = next(i for i in range(_pos, len(entries)) if entries[i][0] == "dyn-updates")
+                tracer_batches(self, entries[_pos:batched_until + 1], kw)
+                self._release_dyn(_pos)
+                continue
             timing.stamp(ctx, f"{uid}/{key}")      # stage start, for the run receipt
             if _spill and uid in FILTER_SPILL_UNITS:
                 from .steps import drv_dfi_tdfi_driver as _tdfi  # noqa: PLC0415
@@ -597,6 +609,13 @@ class Driver:
                 halo.exchange_all(ctx)
             if halo.UNIT_HASH:
                 halo.hash_unit(ctx, f"{uid}/{key}" + (f"/{kw['x']}" if "x" in kw else ""))
+            if self.compact and name == "first" and uid in ("dyn-pgforce-pgf", "dyn-pgforce-uvupdate", "dyn-dht"):
+                # The initialization pass executes the same three pressure units before
+                # the first regular step. Its locals have the same last readers.
+                self._release_dyn(next(i for i, e in enumerate(DYNAMICS) if e[0] == uid))
+            if self.compact and uid == "dyn-hdiff-apply":
+                for field in ("tdif", "qdif", "cdif", "q2dif", "udif", "vdif"):
+                    ctx.tables.pop("hdiff_" + field, None)
             if _fit and uid in _UNIT_SCRATCH:
                 ctx.st.release_scratch(uid)      # that unit's locals back to the pool (state.py)
             if _fit and name == "phys":

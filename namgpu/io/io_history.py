@@ -8,7 +8,8 @@ io-history-fields (its wrapper sets it on the ctx).  Output: ``<ctx.out_dir>/wrf
 Start time: ``ctx.start_time`` (datetime, set by the driver from the run's start date).
 Output directory: ``ctx.out_dir`` (set by Driver.run; defaults to runs/<start> in the working folder).
 
-No CUDA kernel and no device arithmetic.  The unit does two things per output hour:
+On the compact path, history.write_compact reads and compresses one window of chunks at a time
+on the forecast thread and returns once the file is complete. Other runs use asynchronous staging:
   1. the device->host copy of every history field, queued on ctx.stream into pinned host buffers
      (history.stage_history, no host sync on the step path; the writer thread waits on its event);
   2. the NetCDF encode and file write (history.write_payload).  A background thread waits for the copies and
@@ -54,6 +55,9 @@ def writers() -> int:
     """Writer processes (NAMGPU_HISTORY_WRITERS; default min(4, cores / 4), at least 1; 0 = the writer thread; with a
     dense schedule, cores - RESERVED_CORES, at least that). cores = the ones this process may use
     (namgpu.cores.usable: affinity set and cgroup quota), not the host's."""
+    from namgpu.state import compact_on  # noqa: PLC0415
+    if compact_on():
+        return 0                  # no writer processes. Use the available cores to compress this file.
     v = os.environ.get("NAMGPU_HISTORY_WRITERS", "").strip()
     if v:
         return max(0, int(v))
@@ -238,13 +242,13 @@ def waits() -> dict:
             "over_1s": _WAITS["over"], "writers": writers()}
 
 
-def _note_wait(took: float, queued: int, valid) -> None:
+def _note_wait(took: float, queued: int, valid, *, compact=False) -> None:
     _WAITS["files"] += 1
     _WAITS["s"] += took
     _WAITS["max_s"] = max(_WAITS["max_s"], took)
     if took > WAIT_SAY_S:
         _WAITS["over"] += 1
-        if _WAITS["said"] < 3 or _WAITS["over"] % 25 == 0:
+        if not compact and (_WAITS["said"] < 3 or _WAITS["over"] % 25 == 0):
             _WAITS["said"] += 1
             print(f"io-history: the forecast waited {took:.1f} s on the history writers before "
                   f"{valid:%Y-%m-%d_%H:%M:%S} ({queued} files queued, {writers()} writers): host memory or the "
@@ -290,14 +294,24 @@ def run(ctx) -> Path:
     if _PROCS is None:
         set_schedule(getattr(ctx, "outputs", None))   # FAST FRAMES: the pool's size, before its first file
     valid = start + timedelta(seconds=ctx.ntimestep * ctx.cfg.dt)
-    _ready_for_next(ctx, valid)          # previous file copied out of the pinned buffers (reused) into the queue
+    from namgpu.state import compact_on  # noqa: PLC0415
+    compact = compact_on()
+    _ready_for_next(ctx, None if compact else valid)
     timing.stamp(ctx, "io-history/d2h")
     path = Path(ctx.out_dir) / f"wrfout_d01_{valid:%Y-%m-%d_%H:%M:%S}"
+    sch = getattr(ctx, "outputs", None)
+    catalog = sch is not None and getattr(sch, "catalog", None) is not None and sch.catalog(int(ctx.ntimestep))
+    if compact:
+        from .history import write_compact  # noqa: PLC0415
+        timing.stamp(ctx, "io-history/compact")
+        t0 = time.monotonic()
+        result = write_compact(path, ctx, fields, start, zlib=not catalog)
+        _note_wait(time.monotonic() - t0, 0, valid, compact=True)
+        return result
     # async copies on ctx.stream into pinned host buffers; the writer thread waits on their event, so the
     # step path no longer syncs or copies (history.stage_history; was 2-65 s per hour with the GPU idle)
     staged = stage_history(ctx, fields, start)
-    sch = getattr(ctx, "outputs", None)
-    if sch is not None and getattr(sch, "catalog", None) is not None and sch.catalog(int(ctx.ntimestep)):
+    if catalog:
         staged["zlib"] = False           # a catalog frame (namgpu/outputs.py): the same fields, written raw
     timing.stamp(ctx, "io-history/submit")
     ctx.history_future = (_WRITER.submit(_stage_and_submit, path, staged) if writers() > 0

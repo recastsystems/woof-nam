@@ -462,6 +462,161 @@ def level_refusal(cfg) -> str:
             f"{LEVELS_FIXED} levels. Keep lm {LEVELS_FIXED}, or set {' and '.join(b[1] for b in bad)}")
 
 
+
+# The parts of the hrrr_next suite that a run may switch on their own, each a stage of gpuwm after one of its schemes (the
+# module gpuwm.core.<name> holds what it does): the configfile keys and their defaults. A suite's row turns them on.
+WET_HAIL = {"wet_hail": False, "wet_hail_refl_mode": "nexrad_realistic", "wet_hail_refl_blend": 0.25,
+            "wet_hail_phys_frac": 0.25, "wet_hail_physics": True, "wet_hail_radar": True, "wet_hail_cloud_riming": False}
+WINTER_PBL = {"winter_pbl": False}
+LAND_FLUX = {"land_flux": False, "land_flux_use_urban_frac": False}
+RAD_SHADE = {"rad_shade": False, "rad_shade_mode": "hybrid", "rad_shade_anvil_hops": 1, "rad_shade_terrain": True}
+RUC_FORM = {"ruc_version": "wrf_461"}                # the form of the RUC land model
+SUITE_PARTS = {"wet_hail": ("wet hail", WET_HAIL), "winter_pbl": ("winter boundary layer", WINTER_PBL),
+               "land_flux": ("land flux", LAND_FLUX), "rad_shade": ("radiation shading", RAD_SHADE), "ruc_version": ("RUC", RUC_FORM)}
+# what each part follows: the slot of the suite's row it needs, the scheme there, its name, and the module that carries it
+_PART_NEEDS = {"wet_hail": ("mp_physics", 900, "the TEMPO microphysics", "wet_hail"),
+               "winter_pbl": ("bl_pbl_physics", 5, "the MYNN boundary layer", "winter_pbl"),
+               "land_flux": ("sf_surface_physics", 3, "the RUC land model", "land_flux"),
+               "rad_shade": ("ra_sw_physics", 4, "the RRTMG radiation", "rad_shade"),
+               "ruc_version": ("sf_surface_physics", 3, "the RUC land model", "ruc_8c9f1a8_gpu")}
+_WORDS = {"wet_hail_refl_mode": ("nexrad_realistic", "legacy"), "rad_shade_mode": ("hybrid",), "ruc_version": ("wrf_461", "ruc_8c9f1a8")}
+_YES, _NO = ("true", ".true.", "1"), ("false", ".false.", "0")       # in any case; every other word is refused by name
+
+
+def suite_parts(raw: dict) -> dict:
+    """The keys of SUITE_PARTS that the configfile (or NAMGPU_CONFIG_SET) names, each with its own type; ValueError in one
+    line.
+
+    The breakage it prevents: a switch read as text.  "off", "no" or ".F." is a non-empty string, which Python takes for
+    true, so that a run asked to leave the scheme off ran it. Such a word is refused."""
+    out = {}
+    for key, value in raw.items():
+        name, known = next((SUITE_PARTS[p] for p in SUITE_PARTS if str(key).startswith(p)), (None, None))
+        if known is None:
+            continue
+        if key not in known:
+            raise ValueError(f"{key}: no such setting. The {name} settings are {', '.join(known)}")
+        default, text = known[key], str(value).strip().strip("'\"")
+        if isinstance(default, bool):
+            if text.lower() not in _YES + _NO:
+                raise ValueError(f"{key}: {text} is neither true nor false (true, false, .true., .false., 1 or 0)")
+            out[key] = text.lower() in _YES
+        elif isinstance(default, int):               # cells the anvil shadow walks toward the sun
+            if not (text.isascii() and text.isdigit() and int(text) <= 16):
+                raise ValueError(f"{key}: {text} is not a whole number from 0 to 16")
+            out[key] = int(text)
+        elif isinstance(default, float):
+            try:
+                out[key] = float(text)
+            except ValueError:
+                raise ValueError(f"{key}: {text} is not a number") from None
+            if not 0.0 <= out[key] <= 1.0:
+                raise ValueError(f"{key}: {text} is outside 0 to 1")
+        else:
+            if key in _WORDS and text not in _WORDS[key]:
+                raise ValueError(f"{key}: {text} is not {' or '.join(_WORDS[key])}")
+            out[key] = text
+    return out
+
+
+AS_RELEASE = "NAMGPU_AS_RELEASE"
+AS_RELEASES = {"0.3.5": ("nam", "hrrrv5", "rapv5", "woof-nam-next-12km", "woof-nam-next-7p6km")}
+
+
+def as_release() -> str:
+    """The earlier version whose words this run gives, or "" (the default): NAMGPU_AS_RELEASE=0.3.5 takes back together every
+    change of a default run's digits since then, each of which also has a switch of its own (README "Physics suites and options")."""
+    said = os.environ.get(AS_RELEASE, "").strip()
+    if said and said not in AS_RELEASES:
+        raise ValueError(f"{AS_RELEASE}: {said} is not a version a run can repeat ({', '.join(AS_RELEASES)})")
+    return said
+
+
+def start_soil_levels(raw: dict) -> int:
+    """9: RUC starts from the source's own nine soil levels (HRRR, RAP and RRFS have them); 4: from the start's four Noah layers, as
+    in 0.3.5. The configfile key start_soil_levels, else 9 for a suite whose row says ruc_soil."""
+    from .physics import suites  # noqa: PLC0415
+    if "start_soil_levels" not in raw:
+        return 9 if suites.row(suites.selected(raw)).get("ruc_soil") and not as_release() else 4
+    text = str(raw["start_soil_levels"]).strip().strip("'\"")
+    if text not in ("9", "4"):
+        raise ValueError(f"start_soil_levels: {text} is neither 9 nor 4")
+    return int(text)
+
+
+def start_soil_rescaled(raw: dict) -> bool:
+    """Whether the soil water of a start is placed on the soils of RUC (init/ruc_water.py): the configfile key start_soil_rescaled,
+    else true for a suite whose row says ruc_soil. False is the start of 0.3.5, which took the source's water as it was."""
+    from .physics import suites  # noqa: PLC0415
+    if "start_soil_rescaled" not in raw:
+        return bool(suites.row(suites.selected(raw)).get("ruc_soil")) and not as_release()
+    text = str(raw["start_soil_rescaled"]).strip().strip("'\"")
+    if text.lower() not in _YES + _NO:
+        raise ValueError(f"start_soil_rescaled: {text} is neither true nor false (true, false, .true., .false., 1 or 0)")
+    return text.lower() in _YES
+
+
+def start_water(raw: dict) -> bool:
+    """Whether the run's suite keeps the cloud, rain and snow of its start: the configfile key start_water, else what the suite's
+    row says. False is the start of 0.3.5, which lost them in the first step."""
+    from .physics import suites  # noqa: PLC0415
+    if "start_water" not in raw:
+        return bool(suites.row(suites.selected(raw)).get("start_water")) and not as_release()
+    text = str(raw["start_water"]).strip().strip("'\"")
+    if text.lower() not in _YES + _NO:
+        raise ValueError(f"start_water: {text} is neither true nor false (true, false, .true., .false., 1 or 0)")
+    return text.lower() in _YES
+
+
+# rad_shade looks 32 rows up and down the grid for a hill before the sun; a card holds 3 rows of its neighbour's.
+RAD_SHADE_ONE_CARD = ("rad_shade: true runs on one card: a hill 32 rows away shades a cell, and a card holds 3 rows of its "
+                      "neighbour's. Take --cards 1, or leave the shading off with NAMGPU_CONFIG_SET=rad_shade=false")
+
+
+def suite_parts_refusal(cfg, cards: int = 1) -> str:
+    """Why this run's SUITE_PARTS, its suite's row included, cannot run, in one line; empty when they can, and always when
+    they are off and their settings read."""
+    import importlib.util  # noqa: PLC0415
+    from .physics import suites  # noqa: PLC0415
+    try:
+        got = suite_parts(cfg.raw)
+        start_water(cfg.raw), start_soil_levels(cfg.raw), start_soil_rescaled(cfg.raw)
+    except ValueError as e:
+        return str(e)
+    name = suites.selected(cfg.raw)
+    if as_release() and name not in AS_RELEASES[as_release()]:
+        return f"{AS_RELEASE}={as_release()}: that version has no physics suite {name}"
+    for key, mark in (("start_water", "start_water"), ("start_soil_levels", "ruc_soil"), ("start_soil_rescaled", "ruc_soil")):
+        if key in cfg.raw and mark not in suites.row(name):
+            with_it = [n for n in suites.names() if mark in suites.row(n)]
+            return f"{key} is a setting of the suites {', '.join(with_it)}, not {name}"
+    row = suites.row(name).get("arwen_selection") or {}
+    for key, (slot, needs, what, unit) in _PART_NEEDS.items():
+        on = got.get(key, row.get(key, False))
+        if not on or on == "wrf_461":
+            continue
+        said = f"{key}: {'true' if on is True else on}"
+        if row.get(slot) != needs:
+            runs = [n for n in suites.names() if (suites.row(n).get("arwen_selection") or {}).get(slot) == needs]
+            return f"{said} needs a suite with {what} ({', '.join(runs)}), not {name}"
+        if importlib.util.find_spec(f"gpuwm.core.{unit}") is None:
+            if key in got:
+                return f"{said} needs a gpuwm that carries it (gpuwm.core.{unit}); the installed one does not"
+            return f"the physics suite {name} needs a gpuwm that carries it (gpuwm.core.{unit}); {_gpuwm_here()}"
+        if key == "land_flux" and got.get("land_flux_use_urban_frac"):
+            return "land_flux_use_urban_frac: true needs a map of the urban share of each cell, which a NAM case does not hold"
+        if key == "rad_shade" and cards > 1:
+            return RAD_SHADE_ONE_CARD
+    return ""
+
+
+def _gpuwm_here() -> str:
+    from importlib import metadata  # noqa: PLC0415
+    try:
+        return f"this one is {metadata.version('gpuwm')}: pip install -U gpuwm"
+    except metadata.PackageNotFoundError:
+        return "none is installed: pip install -U gpuwm"
+
 if __name__ == "__main__":
     c = load()
     print({k: v for k, v in c.__dict__.items() if k not in ("raw", "coord_levs")})

@@ -28,7 +28,11 @@
 #include "nmmb_common.cuh"
 
 extern "C" __global__ void init_grib2_gather(
+#ifdef NAMGPU_ALL32
+    const float* __restrict__ raw,      // [ny * nx] float32 (rounded where the file is read), stored scan order
+#else  // NAMGPU_ALL32
     const double* __restrict__ raw,     // [ny * nx] float64, stored scan order
+#endif  // NAMGPU_ALL32
     float* __restrict__ out,            // [ny, nx] float32, NMMB layout
     int* __restrict__ n_nonfinite,      // [1] device counter of replaced values
     int nx, int ny, int scan_mode, float missing_value)
@@ -44,7 +48,11 @@ extern "C" __global__ void init_grib2_gather(
         ? ((size_t)si * (size_t)ny + (size_t)sj)     // column-major storage
         : ((size_t)sj * (size_t)nx + (size_t)si);   // row-major storage
 
+#ifdef NAMGPU_ALL32
+    const float v = raw[k];
+#else  // NAMGPU_ALL32
     const double v = raw[k];
+#endif  // NAMGPU_ALL32
     const size_t o = IDX2(i0, j0, nx);
     if (isfinite(v)) {
         out[o] = (float)v;                           // round-to-nearest, as real(dp) -> real(sp)

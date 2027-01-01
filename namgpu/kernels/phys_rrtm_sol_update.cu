@@ -37,6 +37,9 @@
 //   The table-read branch (lsol_chg) is host work in the wrapper (file I/O), see its docstring.
 
 #include "nmmb_common.cuh"
+#ifdef NAMGPU_ALL32
+#include "trig32.cuh"      // sinf, cosf, tanf without the library's 64-bit branch for huge arguments
+#endif  // NAMGPU_ALL32
 
 #define SOL_PI      3.1415926535897931f   /* con_pi, physcons.f:39 */
 #define SOL_TPI     (2.0f * SOL_PI)       /* tpi = 2.0*con_pi */
@@ -153,7 +156,11 @@ __device__ void sol_solar(int jd, float fjd,
 extern "C" __global__ void sol_update_nmmb(
     const int yr, const int mon, const int day, const int hr, const int mn, const int sec,
     const float deltsw, const float deltim,
+#ifdef NAMGPU_ALL32
+    const float* __restrict__ solc0_tbl,
+#else  // NAMGPU_ALL32
     const double* __restrict__ solc0_tbl,
+#endif  // NAMGPU_ALL32
     float* __restrict__ out,
     float* __restrict__ state,
     int* __restrict__ nstp_out)

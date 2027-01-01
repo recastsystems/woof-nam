@@ -53,11 +53,11 @@ NCLASS = 30                           # soil_hydraulics table length (init-nativ
 
 # One row per source. "file" is relative to the case directory; {cyc} is the cycle hour.
 SOURCES = {
-    "native": {"kind": "nam_native", "file": "raw/nam/bgrd3d00.grib2", "gdt": 32769,
+    "native": {"kind": "nam_native", "soil_model": "noah", "file": "raw/nam/bgrd3d00.grib2", "gdt": 32769,
                "valid_before": "2026-11-03T12", "analysis_every_h": 6,
                "attribution": "NOAA/NCEP NAM analysis (public domain)",
                "licence": "public-domain (US government work, NOAA NOMADS / AWS NODD noaa-nam-pds)"},
-    "gfs":    {"kind": "isobaric", "file": "raw/gfs/gfs.t{cyc:02d}z.pgrb2.0p25.f000", "gdt": 0,
+    "gfs":    {"kind": "isobaric", "soil_model": "noah", "file": "raw/gfs/gfs.t{cyc:02d}z.pgrb2.0p25.f000", "gdt": 0,
                "grid": "gfs_0p25", "records": "gfs_0p25",
                # the archives the fetch reads (fetch_case.GFS_ERAS): NCEI 0.5 deg analyses from 2004-03-01 00Z
                # (analysis boundaries), NCAR GDEX 0.25 deg forecasts from 2015-01-15 00Z, noaa-gfs-bdp-pds from
@@ -95,7 +95,7 @@ SOURCES = {
     # geopotential z appended to every later lead (published at step 0 only). No sea-ice concentration in
     # ECMWF open data: ICEC comes from the same cycle's GFS f000 (source_records.IFS donors). Boundaries are the
     # same cycle's leads every 3 h (age 0: the start and the boundaries are one forecast).
-    "ifs":    {"kind": "isobaric", "file": "raw/ifs/ifs.t{cyc:02d}z.0p1.f000.grib2", "gdt": 0, "grid": "ifs_0p1",
+    "ifs":    {"kind": "isobaric", "soil_model": "htessel", "file": "raw/ifs/ifs.t{cyc:02d}z.0p1.f000.grib2", "gdt": 0, "grid": "ifs_0p1",
                "records": "ifs", "valid_from": "2026-10-20T12", "before_use": "ifs-0p25", "analysis_every_h": 6,
                # what ECMWF posts per cycle hour (its bucket, 2026-11-12): data for the site's table; a start from an
                # IFS forecast hour is not written yet, so a window starts from the analysis at or before it
@@ -127,7 +127,7 @@ SOURCES = {
                                {"file": "raw/ifs/gfs.t{hh}z.snod.f000.grib2",
                                 "url": "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{ymd}/{hh}/atmos/"
                                        "gfs.t{hh}z.pgrb2.0p25.f000", "idx_match": ":SNOD:surface:"}]}},
-    "ifs-0p25": {"kind": "isobaric", "file": "raw/ifs/ifs.t{cyc:02d}z.0p25.f000.grib2", "gdt": 0, "grid": "ifs_0p25",
+    "ifs-0p25": {"kind": "isobaric", "soil_model": "htessel", "file": "raw/ifs/ifs.t{cyc:02d}z.0p25.f000.grib2", "gdt": 0, "grid": "ifs_0p25",
                  # valid_from: the first cycle whose step-0 .index lists every record "select" reads, counting
                  # snow (sd, rsn) as optional: a file without them takes snow from the same-cycle GFS f000
                  # (source_records donor_fallback). ECMWF's own .index files: sol sot/vsw from 2024-11-15, sfc z by
@@ -177,7 +177,7 @@ SOURCES = {
     # gpuwm.era5_arco.retrieve_era5_arco into its own folder (the name is gpuwm's era5_combined_name("arco")).
     # Every boundary time is an analysis (age 0): the start and the boundaries are one reanalysis, every 3 h (the NAM's
     # boco interval, tboco 10800 s) out of the hourly record. No donors: ERA5 carries sea ice, snow, soil and SST.
-    "era5":   {"kind": "isobaric", "file": "raw/era5/t{cyc:02d}z.f000/era5-combined.nc", "gdt": 0, "grid": "era5_0p25",
+    "era5":   {"kind": "isobaric", "soil_model": "htessel", "soil_source": "ECMWF ERA5", "file": "raw/era5/t{cyc:02d}z.f000/era5-combined.nc", "gdt": 0, "grid": "era5_0p25",
                "records": "era5", "valid_from": "1940-01-01T00", "analysis_every_h": 1,
                "boundary": {"age_h": 0, "interval_h": 3, "file": "raw/era5/t{bcyc:02d}z.f{lead:03d}/era5-combined.nc"},
                "attribution": "Contains modified Copernicus Climate Change Service information (ERA5 reanalysis, "
@@ -200,7 +200,7 @@ SOURCES = {
     # so a start 3 h after a GEFS cycle (the SREF cycles 03/09/15/21Z) reads that cycle's f003 as its start and
     # f003, f006, ... as boundaries; age is start.hour mod 6 unless set (boco_age_h). Members: c00 (control) and
     # p01-p30, from the configfile key source_member or NAMGPU_SOURCE_MEMBER (woof-nam fetch/run --member).
-    "gefs":   {"kind": "isobaric", "file": "raw/gefs/{mem}/gefs.t{bcyc:02d}z.f{lead:03d}.grib2", "gdt": 0,
+    "gefs":   {"kind": "isobaric", "soil_model": "noah", "file": "raw/gefs/{mem}/gefs.t{bcyc:02d}z.f{lead:03d}.grib2", "gdt": 0,
                "grid": "gefs_0p5", "records": "gfs_0p25", "valid_from": "2020-09-23T12", "lead_start": True,
                # the forecast hours a window can start from (the bucket, 2026-11-12 and 2020-09-23 12Z: every 3 h to
                # 240, every 6 h to 384); a window past 240 h takes its edges every 6 h (window.py, INTERVAL_ENV)
@@ -220,7 +220,7 @@ SOURCES = {
     # gives the start outside RAP's grid, above 50 hPa (blended over 50-70 hPa and 8 RAP cells at its edge) and, with
     # --soil-from gfs, the soil. Boundaries: none of its own, so GFS's (boco_age_h 6 as the operational NAM), like the
     # native start: a RAP start differs from a GFS start only in the start.
-    "rap":    {"kind": "isobaric", "file": "raw/rap/rap.t{cyc:02d}z.wrfprsf00.grib2", "gdt": 32769, "grid": "rap_rotated",
+    "rap":    {"kind": "isobaric", "soil_model": "ruc", "file": "raw/rap/rap.t{cyc:02d}z.wrfprsf00.grib2", "gdt": 32769, "grid": "rap_rotated",
                "records": "rap", "valid_from": "2021-02-22T12", "analysis_every_h": 1,
                "fallback": {"source": "gfs", "edge_cells": 8, "top_blend_pa": 2000.0},
                "soil_from": ("source", "gfs", "gfs-moisture"),
@@ -231,7 +231,7 @@ SOURCES = {
     # HRRR). HRRR covers CONUS only, so on the NAM 12 km grid the start is HRRR over CONUS and the same cycle's GFS
     # analysis outside it and above 50 hPa (blended over 8 HRRR cells = 24 km and 20 hPa), with GFS boundaries 6 h
     # older, as the native and rap starts. Soil: HRRR's nine RUC nodes at Noah's layer midpoints, or GFS's.
-    "hrrr":   {"kind": "isobaric", "file": "raw/hrrr/hrrr.t{cyc:02d}z.wrfprsf00.grib2", "gdt": 30,
+    "hrrr":   {"kind": "isobaric", "soil_model": "ruc", "file": "raw/hrrr/hrrr.t{cyc:02d}z.wrfprsf00.grib2", "gdt": 30,
                "grid": "hrrr_lambert", "records": "hrrr",
                # AWS NODD noaa-hrrr-bdp-pds holds wrfprsf00 from 2014-07-30 18Z; the record table is HRRR v4's
                # (2020-12-02 on), measured on 2026-01-23 12Z. An older file missing a record is refused at decode.
@@ -247,7 +247,7 @@ SOURCES = {
     # NOAA's RRFS v1 analysis (FV3 LAM, 3 km, radar-cycled): the CONUS cut on HRRR's Lambert grid, atmosphere in
     # prslev, surface and RUC soil in 2dfld (source_records RRFS, sfc_file_from), the hrrr row's fallback and GFS
     # boundaries. Public archive noaa-rrfs-ops-pds from 2026-08-12 (no earlier cycles there), f000 at every 3 h cycle.
-    "rrfs":   {"kind": "isobaric", "file": "raw/rrfs/rrfs.t{cyc:02d}z.prslev.3km.f000.conus.grib2", "gdt": 30,
+    "rrfs":   {"kind": "isobaric", "soil_model": "ruc", "file": "raw/rrfs/rrfs.t{cyc:02d}z.prslev.3km.f000.conus.grib2", "gdt": 30,
                "grid": "rrfs_lambert", "records": "rrfs", "valid_from": "2026-08-12T00", "analysis_every_h": 1,
                "fallback": {"source": "gfs", "edge_cells": 8, "top_blend_pa": 2000.0},
                "soil_from": ("source", "gfs", "gfs-moisture"),
@@ -1070,6 +1070,8 @@ def stage_native(ctx, row):
         raw[k] = got[k]
     # SNOWC is percent in NCEP's GRIB2 output (NCEP 0-1-201); init-native-sfc takes a fraction.
     raw["SNOWC"] = cp.clip(raw["SNOWC"] / cp.float32(100.0), 0.0, 1.0).astype(cp.float32)
+    from namgpu.init import ruc_water
+    ruc_water.add(ctx, raw, "native", row)
     ctx.tables["raw_sfc"] = raw
     # The snow-free base albedo from the analysis itself (albase_from_analysis); init-static-missing puts it in the
     # state before its vegetation-table fill, which then only touches the snow-covered and water cells.

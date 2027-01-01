@@ -52,9 +52,14 @@ extern "C" __global__ void adapter_gather(
     float* p, float* p8w, float* t, float* th, float* pii, float* qv,
     const unsigned long long* __restrict__ HYD,
     float* u, float* v, float* w, float* w8w, float* z, float* z8w, float* dz8w, float* rho, float* alt,
-    const unsigned need, const int IM, const int JM, const int LM)
+    const unsigned need, const int IM, const int JM, const int LM,
+    const int first, const int width)
 {
-    COLUMN_IJ(IM, JM);
+    // The last tile repeats its last real column, as in the suite's contiguous input copies.
+    const int local = blockIdx.x * blockDim.x + threadIdx.x;
+    if (local >= width) return;
+    const int col = min(first + local, IM * JM - 1);
+    const int i0 = col % IM, j0 = col / IM;
     float* hyd[AD_NSPEC];
     int slot[AD_NSPEC];
     for (int s = 0; s < AD_NSPEC; ++s) { slot[s] = SLOT[s]; hyd[s] = (float*)HYD[s]; }
@@ -67,13 +72,13 @@ extern "C" __global__ void adapter_gather(
     const int im1 = i0 > 0 ? i0 - 1 : 0, jm1 = j0 > 0 ? j0 - 1 : 0;
     const size_t v00 = IDX2(im1, jm1, IM), v10 = IDX2(i0, jm1, IM), v01 = IDX2(im1, j0, IM), v11 = ij;
     float wprev = 0.0f;
-    if (need & AD_Z8W) z8w[ij] = zb;
-    if (need & AD_P8W) p8w[ij] = SG2[LM] * pd + PSG1[LM];
-    if (need & AD_W8W) w8w[ij] = 0.0f;
+    if (need & AD_Z8W) z8w[local] = zb;
+    if (need & AD_P8W) p8w[local] = SG2[LM] * pd + PSG1[LM];
+    if (need & AD_W8W) w8w[local] = 0.0f;
     for (int k = 0; k < LM; ++k) {
         const int l0 = LM - 1 - k;
         const size_t n = (size_t)l0 * plane + ij;      // NMMB index
-        const size_t a = (size_t)k * plane + ij;       // ArWen index
+        const size_t a = (size_t)k * width + local;       // ArWen index
         const float plyr = SGML2[l0] * pd + PSGML1[l0];
         const float ptop = SG2[l0] * pd + PSG1[l0];
         const float pbot = SG2[l0 + 1] * pd + PSG1[l0 + 1];
@@ -84,7 +89,7 @@ extern "C" __global__ void adapter_gather(
         const float dz = tl * (NMMB_P608 * ql + 1.0f) * NMMB_R_D * (pbot - ptop) / (plyr * NMMB_G);
         const float r = qq / (1.0f - qq);
         if (need & AD_P) p[a] = plyr;
-        if (need & AD_P8W) p8w[a + plane] = ptop;
+        if (need & AD_P8W) p8w[a + width] = ptop;
         if (need & AD_T) t[a] = tl;
         if (need & AD_TH) th[a] = tl * rxner;
         if (need & AD_PII) pii[a] = 1.0f / rxner;
@@ -92,7 +97,7 @@ extern "C" __global__ void adapter_gather(
         if (need & AD_DZ8W) dz8w[a] = dz;
         if (need & AD_Z) z[a] = zb + 0.5f * dz;
         zb = zb + dz;
-        if (need & AD_Z8W) z8w[a + plane] = zb;
+        if (need & AD_Z8W) z8w[a + width] = zb;
         if (need & (AD_RHO | AD_ALT)) {
             const float rmix = fmaxf(r, 0.0f);
             const float rhod = plyr / (NMMB_R_D * tl * (1.0f + (NMMB_R_V / NMMB_R_D) * rmix));
@@ -110,7 +115,7 @@ extern "C" __global__ void adapter_gather(
         if ((need & AD_W8W) && k > 0) w8w[a] = 0.5f * (wprev + wk);
         wprev = wk;
     }
-    if (need & AD_W8W) w8w[(size_t)LM * plane + ij] = wprev;
+    if (need & AD_W8W) w8w[(size_t)LM * width + local] = wprev;
 }
 
 // Write back what the scheme changed. *_s are the snapshots taken right after gather.
@@ -126,9 +131,13 @@ extern "C" __global__ void adapter_scatter(
     const float* __restrict__ u, const float* __restrict__ u_s,
     const float* __restrict__ v, const float* __restrict__ v_s,
     float* DUH, float* DVH,
-    const unsigned wr, const int IM, const int JM, const int LM, const int JOFF, const int JMG)
+    const unsigned wr, const int IM, const int JM, const int LM, const int first, const int width,
+    const int JOFF, const int JMG)
 {
-    COLUMN_IJ(IM, JM);
+    const int local = blockIdx.x * blockDim.x + threadIdx.x;
+    const int col = first + local;
+    if (local >= width || col >= IM * JM) return;
+    const int i0 = col % IM, j0 = col / IM;
     const int jg = j0 + JOFF;
     if (i0 < 1 || i0 > IM - 2 || jg < 1 || jg > JMG - 2) return;   // ITS_B1..ITE_B1, JTS_B1..JTE_B1
     int slot[AD_NSPEC];
@@ -145,7 +154,7 @@ extern "C" __global__ void adapter_scatter(
     for (int k = 0; k < LM; ++k) {
         const int l0 = LM - 1 - k;
         const size_t n = (size_t)l0 * plane + ij;
-        const size_t a = (size_t)k * plane + ij;
+        const size_t a = (size_t)k * width + local;
         if ((wr & AD_TH) && th[a] != th_s[a]) T[n] = th[a] * pii[a];
         else if ((wr & AD_T) && t[a] != t_s[a]) T[n] = t[a];
         if ((wr & AD_QV) && qv[a] != qv_s[a]) Q[n] = qv[a] / (1.0f + qv[a]);

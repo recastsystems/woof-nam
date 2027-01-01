@@ -143,3 +143,11 @@ def test_a_resume_with_other_rows_plans_its_batch_again(monkeypatch):
     ctx = _resume_ctx(monkeypatch, {"rows": 32, "b": 7, "chunks": 2, "chunk_rows": 182}, chunk=False)
     assert rrtm_call.batch_windows(ctx, jm, im, 32, False) == rrtm_call.batch_count(
         jm, im, 32, len(rrtm_call.rrtm_chunk.windows(jm, 32)), False, used=0, held=0, free=20 * GIB, ceiling=0)
+
+
+def test_the_forecast_leaves_room_for_the_grib2_program():
+    """The 12 km run with --products on a 32 GB card: the radiation's pool, the memory the process holds outside its
+    pool (local memory, context), the GRIB2 program and its follower, as measured on an RTX 5090 on 2026-12-31, keep
+    1 GB of the card free even when all are at their largest. With 24 GiB they passed the card's size."""
+    card, outside_pool, writer, follower = 32_607, 2_908, 790, 1_666      # MiB
+    assert rrtm_call.FIT_POOL_GIB * 1024 + outside_pool + writer + follower <= card - 1024

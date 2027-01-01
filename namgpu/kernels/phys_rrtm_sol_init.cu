@@ -33,7 +33,11 @@
 extern "C" __global__ void sol_init_nmmb(
     const int isolar,         // isolar (physparam.f:102), configured solar constant scheme
     const int file_exists,    // 1 if the table named for isolar 1..4 exists in the working directory (host inquire)
+#ifdef NAMGPU_ALL32
+    float* __restrict__ out_solc0,    // solc0 (module variable), as sol_update_nmmb reads it
+#else  // NAMGPU_ALL32
     double* __restrict__ out_solc0,   // solc0 (module variable)
+#endif  // NAMGPU_ALL32
     int* __restrict__ out_isolflg)    // isolflg (module variable)
 {
     if (blockIdx.x != 0 || threadIdx.x != 0) return;

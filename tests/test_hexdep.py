@@ -25,9 +25,9 @@ def no_hex(monkeypatch):
 def test_what_needs_hex(no_hex):
     assert hexdep.wanted() == []                                   # the NAM default
     assert hexdep.wanted("nam") == []
-    for s in ("hrrrv5", "rapv5", "woof-nam-next-12km", "woof-nam-next-7p6km"):
+    for s in ("hrrrv5", "hrrr_next", "rapv5", "woof-nam-next-12km", "woof-nam-next-7p6km"):
         assert hexdep.wanted(s) == [f"--physics-suite {s} (TEMPO microphysics)"], s
-    assert set(suites.names()) == {"nam", "hrrrv5", "rapv5", "woof-nam-next-12km", "woof-nam-next-7p6km"}, \
+    assert set(suites.names()) == {"nam", "hrrrv5", "hrrr_next", "rapv5", "woof-nam-next-12km", "woof-nam-next-7p6km"}, \
         "a new suite row: say here whether it needs gpuwm-hex"
     no_hex.setenv("NAMGPU_MP", "tempo")
     assert hexdep.wanted() == ["NAMGPU_MP=tempo (TEMPO microphysics)"]

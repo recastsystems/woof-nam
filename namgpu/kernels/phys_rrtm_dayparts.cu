@@ -40,6 +40,9 @@
 //   ndayparts[JM] int32 (runs in each row).
 
 #include "nmmb_common.cuh"
+#ifdef NAMGPU_ALL32
+#include "trig32.cuh"      // sinf, cosf, tanf without the library's 64-bit branch for huge arguments
+#endif  // NAMGPU_ALL32
 
 #define DP_PID12   0.261799388f    /* (2*asin(1.0))/12.0, single precision */
 #define DP_F12     12.0f
@@ -101,6 +104,17 @@ extern "C" __global__ void phys_rrtm_dayparts_cosz(
         start[p] = (d != dm) ? 1 : 0;
     }
 }
+#ifdef NAMGPU_ALL32
+// Sine and cosine of each point's latitude, the first two inputs of kernel 1.
+extern "C" __global__ void phys_rrtm_dayparts_lat(const int n, const float* __restrict__ glat,
+                                                  float* __restrict__ sinlat, float* __restrict__ coslat)
+{
+    const int p = blockIdx.x * blockDim.x + threadIdx.x;
+    if (p >= n) return;
+    sinlat[p] = sinf(glat[p]);
+    coslat[p] = cosf(glat[p]);
+}
+#endif  // NAMGPU_ALL32
 
 // Kernel 2: scatter the run starts. scan = inclusive cumsum of start over the whole domain. The
 // row-relative run index is scan[p] - scan[row start]; the row start is always a run start, so it is 0

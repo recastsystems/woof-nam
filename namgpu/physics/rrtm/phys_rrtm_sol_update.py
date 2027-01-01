@@ -54,7 +54,7 @@ def _set_solc0(ctx, value: np.float32) -> None:
     """Write the new solar constant (kind_phys = single) into the device table."""
     import cupy as cp
 
-    ctx.tables[KEY_SOLC0][0:1] = cp.asarray([float(value)], dtype=cp.float64)
+    ctx.tables[KEY_SOLC0][0:1] = cp.asarray([float(value)], dtype=ctx.tables[KEY_SOLC0].dtype)
 
 
 def _read_table(ctx, iyear: int, imon: int, isolflg: int, isolar: int, solar_dir: str | None) -> None:
@@ -145,6 +145,9 @@ def run(ctx, jdate, kyear: int, deltsw: float, deltim: float, lsol_chg: bool,
 
     if KEY_SOLC0 not in ctx.tables:
         raise RuntimeError("phys-rrtm-sol-update needs phys-rrtm-sol-init to run first (sol_solc0)")
+    dt = cp.float32 if kernels.all32() else cp.float64
+    if ctx.tables[KEY_SOLC0].dtype != dt:                 # a restart set may carry the other width
+        ctx.tables[KEY_SOLC0] = ctx.tables[KEY_SOLC0].astype(dt)
     if KEY_IYR_SAV not in ctx.tables:
         ctx.tables[KEY_IYR_SAV] = 0
         ctx.tables[KEY_SMON_SAV] = np.full(12, np.float32(1.3608e3), dtype=np.float32)  # data smon_sav = 12*con_solr (physcons.f:51)

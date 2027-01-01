@@ -239,10 +239,57 @@ def prepare(xp, theta, w, p, ps, hgt):
     return levels, tvl, under, tv0, t23, lnp23, lnps, xp.asarray(hgt, dtype=np.float64)
 
 
+def membrane_slp32(xp, theta, w, p, ps, hgt, passes=PASSES):
+    """membrane_slp in binary32, the default. Pressures enter as logarithms of ratios to the pressure beside them
+    (the layer's, the ground's), never as a difference of two logarithms near 11.5, so a layer's thickness keeps
+    its digits: against the binary64 form the field differs by a few hundredths of a pascal."""
+    levels = levels_for(ps)
+    theta, w, p, ps, z0 = (xp.asarray(a, dtype=np.float32) for a in (theta, w, p, ps, hgt))
+    tv = virtual_temperature(xp, theta, w, p)
+    t = (theta[1:3] + np.float32(300.0)) * (p[1:3] * np.float32(1.0 / P00)) ** np.float32(CAPPA)
+    t23 = 0.5 * (t[0] + t[1])
+    lm = tv.shape[0]
+    tvl = xp.empty((len(levels),) + tuple(ps.shape), dtype=np.float32)
+    under = xp.empty(tvl.shape, dtype=bool)
+    for n, v in enumerate(levels):
+        below = xp.zeros(ps.shape, dtype=np.int32)
+        for k in range(lm):
+            below += p[k] > v                              # mid-layers with higher pressure than the surface
+        k_hi = xp.clip(below, 1, lm - 1)[None]
+        k_lo = k_hi - 1
+        plo, phi = xp.take_along_axis(p, k_lo, 0)[0], xp.take_along_axis(p, k_hi, 0)[0]
+        tlo, thi = xp.take_along_axis(tv, k_lo, 0)[0], xp.take_along_axis(tv, k_hi, 0)[0]
+        air = tlo + xp.log(v / plo) / xp.log(phi / plo) * (thi - tlo)
+        air = xp.where(below == 0, tv[0], air)             # between the lowest mid-layer and the ground
+        guess = t23 * xp.exp((xp.log(v / p[1]) + xp.log(v / p[2])) * float(0.5 * RD * GAMMA / G))   # first_guess
+        under[n] = v > ps
+        tvl[n] = xp.where(under[n], guess, air)
+    if levels:
+        tvl = relax(xp, tvl, under, passes)
+    # integrate(), with ln p counted from the ground's
+    z, lnp, tvp, done = z0.copy(), xp.zeros_like(z0), tv[0].copy(), z0 <= 0.0
+    ln_sl = xp.where(done, G * z0 / (RD * tv[0]), 0.0)
+    for n, v in enumerate(levels):
+        lnv = xp.log1p((v - ps) / ps)
+        go = under[n] & ~done
+        dz = float(RD / G) * (0.5 * (tvp + tvl[n])) * (lnv - lnp)
+        cross = go & (z <= dz)
+        ln_sl = xp.where(cross, lnp + z / xp.where(cross, dz, 1.0) * (lnv - lnp), ln_sl)
+        done = done | cross
+        z = xp.where(go, z - dz, z)
+        lnp = xp.where(go, lnv, lnp)
+        tvp = xp.where(go, tvl[n], tvp)
+    ln_sl = xp.where(done, ln_sl, lnp + G * z / (RD * (tvp + float(0.5 * GAMMA) * z)))
+    return _to_np(xp, ps * xp.exp(ln_sl)).astype(np.float32)
+
+
 def membrane_slp(xp, theta, w, p, ps, hgt, passes=PASSES):
     """MSLET (Pa, NumPy float32 [JM, IM]) from NumPy inputs: theta - 300, vapour mixing ratio and pressure on the
     lowest mid-layers [K, JM, IM] (level 0 at the ground; enough layers to reach above the highest surface in
     use), surface pressure [JM, IM] and terrain height [JM, IM]."""
+    from namgpu import kernels
+    if kernels.all32():
+        return membrane_slp32(xp, theta, w, p, ps, hgt, passes)
     levels, tvl, under, tv0, t23, lnp23, lnps, z0 = prepare(xp, theta, w, p, ps, hgt)
     if levels:
         tvl = relax(xp, first_guess(xp, tvl, under, levels, t23, lnp23), under, passes)

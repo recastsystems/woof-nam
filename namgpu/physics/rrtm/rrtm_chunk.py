@@ -116,6 +116,11 @@ class ChunkState:
         self.parent = parent
         self.jm_full, self.im, self.w = jm_full, im, w
         self.xp = xp
+        # Old cloud cover scratch has its last reader in driver-post,
+        # inside this same window. Keep the coarse interpolator's outputs.
+        from namgpu.state import compact_on
+        local_cloud = compact_on() and not getattr(parent, "_is_coarse_rad", False)
+        self.persist = PERSIST - {"CSMID", "CCMID"} if local_cloud else PERSIST
         self.specs = parent.specs
         self.scalars = parent.scalars
         self.local = {}          # chunk-local scratch, persistent across chunks
@@ -168,7 +173,7 @@ class ChunkState:
         if self.has(name):
             return self.get(name)
         shape = tuple(int(s) for s in shape)
-        if name in PERSIST and len(shape) >= 2 and shape[-2:] == (self.w, self.im):
+        if name in self.persist and len(shape) >= 2 and shape[-2:] == (self.w, self.im):
             self.parent.add(name, shape[:-2] + (self.jm_full, self.im), dtype)
             return self.get(name)
         self.local[name] = self.xp.zeros(shape, dtype=dtype)

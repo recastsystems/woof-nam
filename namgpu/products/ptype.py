@@ -86,6 +86,12 @@ def xp_for(name: str | None = None):
     return np
 
 
+def _real():
+    """float32, or float64 with NAMGPU_ALL32=0 (kernels.all32)."""
+    from namgpu import kernels
+    return np.float32 if kernels.all32() else np.float64
+
+
 def _es(xp, t):
     return 611.2 * xp.exp(17.67 * (t - T0) / (t - 29.65))
 
@@ -99,11 +105,12 @@ def _dewpoint(xp, p, w):
 def wetbulb(xp, t, p, w):
     """Wet-bulb temperature (K) from T (K), p (Pa), water-vapour mixing ratio w (kg/kg): Newton on the
     psychrometric balance cp (T - Tw) = Lv (ws(Tw) - w), w capped at saturation."""
-    t = t.astype(xp.float64)
-    p = p.astype(xp.float64)
+    f = _real()
+    t = t.astype(f)
+    p = p.astype(f)
     es_t = _es(xp, t)
     ws_t = EPS * es_t / xp.maximum(p - es_t, 1.0)
-    w = xp.clip(w.astype(xp.float64), 0.0, ws_t)
+    w = xp.clip(w.astype(f), 0.0, ws_t)
     tw = t - 0.33 * (t - xp.minimum(t, _dewpoint(xp, p, w)))
     for _ in range(6):
         es = _es(xp, tw)
@@ -122,9 +129,9 @@ def _rh(xp, t, p, w):
 def _column(xp, f):
     """Profiles [L+1, N] bottom-up, the surface first (T2/Q2/PSFC), model levels above it up to PTOP_PA (NaN past),
     plus wet-bulb and RH. f: T (K) [L, N], P (Pa) [L, N], QV (mixing ratio) [L, N], T2, Q2, PSFC [N]."""
-    T = xp.concatenate([f["T2"][None], f["T"]], 0).astype(xp.float64)
-    P = xp.concatenate([f["PSFC"][None], f["P"]], 0).astype(xp.float64)
-    W = xp.concatenate([f["Q2"][None], f["QV"]], 0).astype(xp.float64)
+    T = xp.concatenate([f["T2"][None], f["T"]], 0).astype(_real())
+    P = xp.concatenate([f["PSFC"][None], f["P"]], 0).astype(_real())
+    W = xp.concatenate([f["Q2"][None], f["QV"]], 0).astype(_real())
     keep = (P >= PTOP_PA) & (P <= P[0:1] + 1.0)
     keep[0] = True
     Tn, Pn, Wn = xp.where(keep, T, 250.0), xp.where(keep, P, 5.0e4), xp.where(keep, W, 0.0)
@@ -194,7 +201,7 @@ def ramer(xp, col):
     moist[0] = False
     Pn = xp.nan_to_num(P, nan=0.0)
     gen = xp.full(N, -1, xp.int64)
-    run_bot = xp.zeros(N)
+    run_bot = xp.zeros(N, dtype=T.dtype)
     for k in range(1, L1):                                   # bottom-up: each moist run's bottom pressure
         start = moist[k] & ~moist[k - 1] if k > 1 else moist[k]
         run_bot = xp.where(start, Pn[k], run_bot)
@@ -204,7 +211,7 @@ def ramer(xp, col):
     gen = xp.where(gen < 0, hi_moist, gen)
     gen = xp.where(gen < 0, xp.argmax(xp.where(keep, xp.nan_to_num(RH), -1.0), 0), gen)
     tw_gen = xp.take_along_axis(twc, gen[None], 0)[0]
-    I = xp.where(tw_gen < R_ICE_TW_C, 1.0, 0.0)
+    I = (tw_gen < R_ICE_TW_C).astype(T.dtype)
     Imin = I.copy()
     for k in range(L1 - 1, 0, -1):                           # descend layer (k-1, k) below the generating level
         act = (k <= gen) & keep[k] & keep[k - 1]
@@ -252,7 +259,7 @@ def bourgouin(xp, col, return_pa=False):
     a0, a1, a2 = area[0], area[1], area[2]
     sfc_warm = sign[0]
     out = xp.full(N, SN, xp.int8)
-    pa_aloft = xp.zeros(N)
+    pa_aloft = xp.zeros(N, dtype=T.dtype)
 
     def warm_sfc(pa_s, frozen_cls):
         return xp.where(pa_s > 9.4, RA, frozen_cls)
@@ -314,7 +321,7 @@ CHUNK = int(os.environ.get("NAMGPU_PTYPE_CHUNK", 262144))
 def classify_all(f, xp=None, chunk: int | None = None):
     """Every method, unmasked, for a dict of arrays (see _column; plus SR, QRAIN0, QSNOW0, QGRAUP0 for the explicit
     votes). Inputs may be numpy; outputs are numpy int8 [N] per method name (0 where nothing voted). Columns go in
-    chunks of NAMGPU_PTYPE_CHUNK (262,144: ~3 GB of float64 temporaries on the device), each one vectorised pass."""
+    chunks of NAMGPU_PTYPE_CHUNK (262,144: ~1.5 GB of temporaries on the device, twice that with NAMGPU_ALL32=0), each one vectorised pass."""
     xp = xp or xp_for()
     N = np.asarray(f["T2"]).shape[-1]
     chunk = chunk or CHUNK

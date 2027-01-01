@@ -117,7 +117,9 @@ def run(ctx, kss: int | None = None, kse: int | None = None, idtadt: int | None 
     s1 = st.add("TRACERS_SQRT", (ntr, lm, jm, im))
     sp = st.add("TRACERS_PREV", (ntr, lm, jm, im))
     tend = st.add("TRACERS_TEND", (ntr, lm, jm, im))
-    ss1 = st.add("SS1", (lm, jm, im))
+    fast = adv_standard and kernels.fast_kernels() and kernels.LAUNCH_HOOK is None
+    if not fast:
+        ss1 = st.add("SS1", (lm, jm, im))
     pfx = st.add("PFX", (lm, jm, im))
     pfy = st.add("PFY", (lm, jm, im))
     pfne = st.add("PFNE", (lm, jm, im))
@@ -126,9 +128,20 @@ def run(ctx, kss: int | None = None, kse: int | None = None, idtadt: int | None 
     fah = _shared_fah(ctx)
     pdsg1 = _grid_const(st, g, "PDSG1", "pdsg1")
 
+    scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
+    if fast:                                       # every species in one launch, the same words
+        import cupy as cp
+        with scope:
+            kernels.get(UNIT, "adv2_h_fused_all")(
+                kernels.grid_2d(im, jm, lm), kernels.BLOCK_2D,
+                (np.int32(im), np.int32(jm), np.int32(lm), np.int32(ibeg), np.int32(iend), np.int32(jbeg), np.int32(jend),
+                 np.int32(idtadt), np.int32(kss - 1), np.int32(kse - 1),
+                 s1, sp, pfx, pfy, pfne, pfnw, fah, st.DSG2, pdsg1, pdop, tend))
+            cp.copyto(sp[kss - 1:kse], s1[kss - 1:kse])
+        ctx.tables["ADV2_HORIZ_RANGE"] = (kss, kse)
+        return
     ss_k = kernels.get(UNIT, "adv2_h_ss1")
     flux_k = kernels.get(UNIT, "adv2_h_flux_std")
-    scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
     with scope:
         for ks in range(kss, kse + 1):
             n0 = np.int32(ks - 1)

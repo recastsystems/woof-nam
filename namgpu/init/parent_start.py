@@ -103,6 +103,7 @@ def parent_grid(path: Path) -> dict:
     pg = {k[len("PARENT_"):].lower(): (int(attrs[k]) if k.endswith(("IM", "JM", "LM", "LNSH", "LNSV"))
                                        else float(attrs[k])) for k in GRID_ATTRS}
     pg["fields"] = have
+    pg["soil_model"] = attrs.get("SOIL_MODEL")            # None: a run of 0.3.5 or earlier
     return pg
 
 
@@ -434,6 +435,9 @@ def stage(ctx, name, row):
 
     raw, sh2o = surface(ctx, f, pg, pl, static)
     ctx.tables["sfc_override"] = {"SH2O": sh2o}
+    if pg.get("soil_model"):
+        from namgpu.init import ruc_water
+        ruc_water.add(ctx, raw, name, {**row, "soil_model": pg["soil_model"]})
 
     from namgpu.init import init_gfs_hinterp as hin  # noqa: F401
     from namgpu.io import io_wind_rotate as iwr

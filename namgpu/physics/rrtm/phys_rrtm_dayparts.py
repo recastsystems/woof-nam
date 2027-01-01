@@ -36,6 +36,7 @@ from namgpu import kernels
 UNIT = "phys_rrtm_dayparts"
 SOL_STATE = "SOL_STATE"   # phys-rrtm-sol-update: float32[4] sollag, sindec, cosdec, anginc
 K_COSZ = "phys_rrtm_dayparts_cosz"
+K_LAT = "phys_rrtm_dayparts_lat"
 K_SCATTER = "phys_rrtm_dayparts_scatter"
 K_LEN = "phys_rrtm_dayparts_len"
 KEY = "rrtm_dayparts"
@@ -62,6 +63,19 @@ def _scratch(n: int, jm: int):
         }
         _SCRATCH[n] = s
     return s
+
+
+def lat_sines(glat):
+    """Sine and cosine of the latitudes (radians, flat float32): CuPy's own carry the library's 64-bit branch."""
+    import cupy as cp
+
+    if not kernels.all32():
+        return cp.sin(glat), cp.cos(glat)
+    n = int(glat.shape[0])
+    s, c = cp.empty(n, dtype=cp.float32), cp.empty(n, dtype=cp.float32)
+    if n:
+        kernels.get(UNIT, K_LAT)((kernels.grid_cols(n, 1)[0],), (kernels.BLOCK_COL[0],), (np.int32(n), glat, s, c))
+    return s, c
 
 
 def dayparts(xlon, sinlat, coslat, solhr: float, dtswav: float, nrads: int,
@@ -121,11 +135,11 @@ def run(ctx):
     # chunk after the first used the first chunk's latitudes, so the day list drifted from coszmn's.
     glat = cp.asarray(ctx.st["GLAT"], dtype=cp.float32).reshape(-1)
     glon = cp.asarray(ctx.st["GLON"], dtype=cp.float32).reshape(-1)
-    cache = {"xlon": glon, "sinlat": cp.sin(glat), "coslat": cp.cos(glat)}
+    sinlat, coslat = lat_sines(glat)
     nrads = int(ctx.cfg.nrads)
     dtswav = float(nrads) * float(ctx.cfg.dt) / 3600.0
     im = int(ctx.grid.im)
-    s = dayparts(cache["xlon"], cache["sinlat"], cache["coslat"],
+    s = dayparts(glon, sinlat, coslat,
                  float(ctx.clock.solhr), dtswav, nrads, sol, im)
     out = {"im": im, "jm": int(ctx.grid.jm), "coszen": s["coszen"], "coszdg": s["coszdg"],
            "dp_start": s["dp_start"], "dp_len": s["dp_len"], "dp_day": s["dp_day"],

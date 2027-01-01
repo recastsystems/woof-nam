@@ -92,7 +92,8 @@ def _slots(ctx) -> dict:
 class ArwenColumn:
     """NMMB state -> ArWen column views -> changes back. See the module docstring."""
 
-    def __init__(self, ctx, read=(), write=(), name="adp", joff: int | None = None, jmg: int | None = None):
+    def __init__(self, ctx, read=(), write=(), name="adp", joff: int | None = None, jmg: int | None = None,
+                 columns: int | None = None):
         import cupy as cp
         self.cp = cp
         self.ctx = ctx
@@ -120,13 +121,19 @@ class ArwenColumn:
         self.need = sum(BITS[f] for f in self.read)
         self.wr = sum(BITS[f] for f in self.write)
         nz, ny, nx = self.lm, self.jm, self.im
+        self.first = 0
+        self.columns = ny * nx if columns is None else int(columns)
+        if not 0 < self.columns <= ny * nx:
+            raise ValueError(f"invalid adapter column count {self.columns}")
+        if columns is not None:
+            ny, nx = 1, self.columns
         self.a: dict[str, object] = {}
         for f in self.read:
             self.a[f] = cp.empty((nz + 1 if f in INTERFACE else nz, ny, nx), np.float32)
         self.snap = {f: cp.empty((nz, ny, nx), np.float32) for f in self.write}
         self._dummy = cp.zeros(1, np.float32)
         wind = [f for f in ("u", "v") if f in self.write]
-        self._dh = {f: cp.zeros((nz, ny, nx), np.float32) for f in wind}
+        self._dh = {f: cp.zeros((nz, self.jm, self.im), np.float32) for f in wind}
         self._slot_dev = cp.asarray(np.array([self.slots[s] for s in SPECIES], np.int32))
         self._hyd = cp.asarray(np.array([self._ptr(self.a.get(s)) for s in SPECIES], np.uint64))
         self._hyd_s = cp.asarray(np.array([self._ptr(self.snap.get(s)) for s in SPECIES], np.uint64))
@@ -165,7 +172,11 @@ class ArwenColumn:
         """Terrain height (m) = FIS / g, [j, i]."""
         return self.ctx.st["FIS"] / np.float32(9.8060226)
 
-    def gather(self):
+    def gather(self, first=0):
+        """Read columns starting at first, repeating the last column to fill a short tile."""
+        self.first = int(first)
+        if not 0 <= self.first < self.im * self.jm:
+            raise ValueError(f"invalid adapter start column {self.first}")
         cp = self.cp
         st = self.ctx.st
         im, jm, lm = self.im, self.jm, self.lm
@@ -175,8 +186,9 @@ class ArwenColumn:
                 *self._vc,
                 *(self._arr(f) for f in ("p", "p8w", "t", "th", "pii", "qv")), self._hyd,
                 *(self._arr(f) for f in ("u", "v", "w", "w8w", "z", "z8w", "dz8w", "rho", "alt")),
-                np.uint32(self.need), np.int32(im), np.int32(jm), np.int32(lm))
-        k(kernels.grid_cols(im, jm), kernels.BLOCK_COL, args)
+                np.uint32(self.need), np.int32(im), np.int32(jm), np.int32(lm),
+                np.int32(self.first), np.int32(self.columns))
+        k(kernels.grid_cols(self.columns, 1), kernels.BLOCK_COL, args)
         for f, s in self.snap.items():
             cp.copyto(s, self.a[f])
         return self
@@ -193,6 +205,11 @@ class ArwenColumn:
         return self.scatter()
 
     def scatter(self):
+        """Write one tile. Visit all tiles in order so H-to-V sees every wind increment.
+
+        Delaying this stencil preserves the original wind neighbours for every gather,
+        even when the tile boundary splits a row.
+        """
         st = self.ctx.st
         im, jm, lm = self.im, self.jm, self.lm
         snap = self.snap
@@ -201,15 +218,16 @@ class ArwenColumn:
         fi = st.fields.get("F_ICE", d)
         fr = st.fields.get("F_RAIN", d)
         k = kernels.get(UNIT, "adapter_scatter")
-        k(kernels.grid_cols(im, jm), kernels.BLOCK_COL,
+        k(kernels.grid_cols(self.columns, 1), kernels.BLOCK_COL,
           (st["T"], st["Q"], st["TRACERS"], self._slot_dev, cw, fi, fr,
            np.int32(self.couple_cw), np.int32(self.fer_mic),
            self._arr("th"), snap.get("th", d), self._arr("t"), snap.get("t", d), self._arr("pii"),
            self._arr("qv"), snap.get("qv", d), self._hyd, self._hyd_s,
            self._arr("u"), snap.get("u", d), self._arr("v"), snap.get("v", d),
            self._dh.get("u", d), self._dh.get("v", d),
-           np.uint32(self.wr), np.int32(im), np.int32(jm), np.int32(lm), np.int32(self.joff), np.int32(self.jmg)))
-        if self._dh:
+           np.uint32(self.wr), np.int32(im), np.int32(jm), np.int32(lm),
+           np.int32(self.first), np.int32(self.columns), np.int32(self.joff), np.int32(self.jmg)))
+        if self._dh and self.first + self.columns >= im * jm:
             h = kernels.get(UNIT, "adapter_h2v_add")
             h(kernels.grid_2d(im, jm, lm), kernels.BLOCK_2D,
               (st["U"], self._dh.get("u", d), st["V"], self._dh.get("v", d),

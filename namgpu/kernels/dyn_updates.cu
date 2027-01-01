@@ -50,3 +50,22 @@ extern "C" __global__ void dyn_updates(
         tcs[ix] = 0.0f;                    // tcs(i,j,l,k) = 0.
     }
 }
+#ifdef NAMGPU_FAST_KERNELS
+// dyn_updates with one thread per cell and species (grid.z = lm * (kse - kss + 1)).
+extern "C" __global__ void dyn_updates_fast(
+    const int lm, const int im, const int jm, const int ntr,
+    const int kss, const int kse,
+    float* __restrict__ s,
+    float* __restrict__ tcs)
+{
+    const int i0 = blockIdx.x * blockDim.x + threadIdx.x;
+    const int j0 = blockIdx.y * blockDim.y + threadIdx.y;
+    const int lk = blockIdx.z;
+    const int k0 = (kss - 1) + lk / lm;
+    const int l0 = lk % lm;
+    if (i0 < 1 || i0 > im - 2 || j0 < 1 || j0 > jm - 2 || k0 < 0 || k0 >= ntr || k0 > kse - 1) return;
+    const size_t ix = IDX4(i0, j0, l0, k0, im, jm, lm);
+    s[ix] = s[ix] + tcs[ix];
+    tcs[ix] = 0.0f;
+}
+#endif  // NAMGPU_FAST_KERNELS

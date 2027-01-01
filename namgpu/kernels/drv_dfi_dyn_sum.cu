@@ -28,6 +28,9 @@
 // save arrays [n,JM,IM], [n,LM+1,JM,IM], [n,SPEC_MAX,LM,JM,IM].
 
 #include "nmmb_common.cuh"
+#ifdef NAMGPU_ALL32
+#include "trig32.cuh"      // sinf, cosf, tanf without the library's 64-bit branch for huge arguments
+#endif  // NAMGPU_ALL32
 
 extern "C" __global__ void dfi_dyn_sum_2d(
     const float* __restrict__ src,          // [JM,IM]  hold_2d

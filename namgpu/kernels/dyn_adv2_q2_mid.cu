@@ -75,3 +75,59 @@ extern "C" __global__ void adv2_q2_mid_col(
     const size_t c2 = IDX2(i0, j0, IM);
     pdop[c2] = (pd[c2] + pdo[c2]) * 0.5f;
 }
+#ifdef NAMGPU_FAST_KERNELS
+// Items (1) and (3) for every species but Q2, one thread per cell: neighbours in memory work side by side.
+// grid.z = LM * (kse - kss + 1).
+extern "C" __global__ void adv2_q2_mid_nonq2_fast(
+    const int IM, const int JM, const int LM,
+    const int kss, const int kse, const int indx_q2,
+    float* __restrict__ s,
+    float* __restrict__ s1)
+{
+    const int i0 = blockIdx.x * blockDim.x + threadIdx.x;
+    const int j0 = blockIdx.y * blockDim.y + threadIdx.y;
+    const int lk = blockIdx.z;
+    const int n0 = (kss - 1) + lk / LM;
+    const int l0 = lk % LM;
+    if (i0 >= IM || j0 >= JM || n0 > kse - 1) return;
+    if (n0 == indx_q2 - 1) return;
+    const size_t c = IDX4(i0, j0, l0, n0, IM, JM, LM);
+    const float v = fmaxf(s[c], ADV2_EPSQ);
+    s[c] = v;
+    s1[c] = sqrtf(v);
+}
+
+// Items (1) to (3) for Q2, whose levels follow each other (do_q2: Q2 is in the group), and item (4).
+extern "C" __global__ void adv2_q2_mid_q2_pdop_fast(
+    const int IM, const int JM, const int LM,
+    const int do_q2, const int indx_q2,
+    const float* __restrict__ epsq2,
+    float* __restrict__ s,
+    float* __restrict__ s1,
+    const float* __restrict__ pd,
+    const float* __restrict__ pdo,
+    float* __restrict__ pdop)
+{
+    COLUMN_IJ(IM, JM)
+    const size_t c2 = IDX2(i0, j0, IM);
+    pdop[c2] = (pd[c2] + pdo[c2]) * 0.5f;
+    if (do_q2) {
+        const int n2 = indx_q2 - 1;
+        for (int l0 = 0; l0 < LM; ++l0) {
+            const size_t c = IDX4(i0, j0, l0, n2, IM, JM, LM);
+            s[c] = fmaxf(s[c], ADV2_EPSQ);
+        }
+        for (int L0 = LM - 1; L0 >= 1; --L0) {
+            const size_t a = IDX4(i0, j0, L0,     n2, IM, JM, LM);
+            const size_t b = IDX4(i0, j0, L0 - 1, n2, IM, JM, LM);
+            s[a] = fmaxf((s[a] + s[b]) * 0.5f, (epsq2[L0] + epsq2[L0 - 1]) * 0.5f);
+        }
+        const size_t a1 = IDX4(i0, j0, 0, n2, IM, JM, LM);
+        s[a1] = fmaxf((s[a1] + epsq2[0]) * 0.5f, epsq2[0]);
+        for (int l0 = 0; l0 < LM; ++l0) {
+            const size_t c = IDX4(i0, j0, l0, n2, IM, JM, LM);
+            s1[c] = sqrtf(s[c]);
+        }
+    }
+}
+#endif  // NAMGPU_FAST_KERNELS

@@ -499,4 +499,6 @@ def derive_pl(rec: dict, pl, plev, order) -> None:
             raise ValueError(f"source_records: unknown pl_derive op {op!r}")
         q, t = pl[order.index(args[0])], pl[order.index(args[1])]
         p = cp.asarray(np.asarray(plev, np.float32))[:, None, None]
-        pl[order.index(slot)] = rh_from_q(q, t, p)
+        out = pl[order.index(slot)]
+        for k in range(len(plev)):              # by level: the formula's work arrays hold one level, not all of them
+            out[k] = rh_from_q(q[k], t[k], p[k])

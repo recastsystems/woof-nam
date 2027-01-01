@@ -62,6 +62,9 @@
 // phys-rrtm-sol-update), so there is no host copy. One thread per (i, j), one launch, no host sync, no printf.
 
 #include "nmmb_common.cuh"
+#ifdef NAMGPU_ALL32
+#include "trig32.cuh"      // sinf, cosf, tanf without the library's 64-bit branch for huge arguments
+#endif  // NAMGPU_ALL32
 
 #define COSZMN_F12    12.0f
 #define COSZMN_CZLIMT 1.0e-4f     // czlimt, kind_phys literal

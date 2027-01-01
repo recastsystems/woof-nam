@@ -198,6 +198,14 @@ def _storage_scan(row):
     return scan
 
 
+def _upload(host):
+    """One record's values on the card, float32 as the fields are (float64 with NAMGPU_ALL32=0: the kernel rounds)."""
+    import cupy as cp
+    dt = np.float32 if kernels.all32() else np.float64
+    with np.errstate(over="ignore"):
+        return cp.asarray(np.ascontiguousarray(host, dtype=dt))
+
+
 def _gather(raw_dev, out, counter, nx, ny, scan, missing_value):
     kern = kernels.get(UNIT, KERNEL)
     kern(kernels.grid_2d(nx, ny), kernels.BLOCK_2D,
@@ -249,7 +257,7 @@ def run(ctx, grib_path=None, selectors=None, missing_value=None, tmpdir=None, ex
                 if host_nonfinite != count - finite:
                     raise ValueError(f"{name}: {host_nonfinite} non-finite values in the dumped file but "
                                      f"metadata says {count - finite} (count - finite)")
-                raw = cp.asarray(host)
+                raw = _upload(host)
                 arr = cp.empty((ny, nx), dtype=cp.float32)
                 counter = cp.zeros(1, dtype=cp.int32)
                 _gather(raw, arr, counter, nx, ny, _storage_scan(row), fill)
@@ -294,7 +302,7 @@ def _orientation_selftest() -> None:
             if not scan & 0x40:
                 storage = storage[::-1, :]
             raw = storage.ravel() if not scan & 0x20 else storage.T.ravel()
-            raw_dev = cp.asarray(np.ascontiguousarray(raw, dtype=np.float64))
+            raw_dev = _upload(raw)
             out = cp.empty((ny, nx), dtype=cp.float32)
             counter = cp.zeros(1, dtype=cp.int32)
             _gather(raw_dev, out, counter, nx, ny, scan, np.float32(-999.0))
@@ -315,7 +323,7 @@ def _selftest(fixture: str | None) -> None:
 
     nx, ny = 954, 835
     rng = np.random.default_rng(1)
-    raw = cp.asarray(rng.uniform(200.0, 300.0, nx * ny))
+    raw = _upload(rng.uniform(200.0, 300.0, nx * ny))
     arr = cp.empty((ny, nx), dtype=cp.float32)
     counter = cp.zeros(1, dtype=cp.int32)
     _gather(raw, arr, counter, nx, ny, 0x40, np.float32(np.nan))

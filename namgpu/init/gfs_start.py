@@ -255,7 +255,7 @@ def decode_source(ctx, path, tmpdir, pts=None, sfc_keys=None, rec=None, host=Non
     rayon_prev = os.environ.get("RAYON_NUM_THREADS")
     os.environ["RAYON_NUM_THREADS"] = str(max(1, _cores.usable() // max(1, len(jobs))))
     try:
-        with ThreadPoolExecutor(max_workers=len(jobs)) as ex:
+        with ThreadPoolExecutor(max_workers=min(len(jobs), _cores.usable())) as ex:
             for _, got in ex.map(one, jobs.items()):
                 for (v, k), a in got.items():
                     if v == "sfc":
@@ -305,7 +305,7 @@ def decode_source(ctx, path, tmpdir, pts=None, sfc_keys=None, rec=None, host=Non
         ctx.tables["source_grid"] = {**ctx.tables["source_proj"].describe(), "top_pa": float(min(plev))}
     nrec = sum(len(x) for x in jobs.values())
     print(f"{UNIT}: decoded {Path(path).name} ({Path(path).stat().st_size / 1e6:.0f} MB): {nrec} records, "
-          f"{len(jobs)} grib2_dump processes at once (one core each), rows {j0}..{j1 - 1} of {ny}, "
+          f"{min(len(jobs), _cores.usable())} grib2_dump processes at once (one core each), rows {j0}..{j1 - 1} of {ny}, "
           f"{ncol} of {nx} columns, {len(plev)} levels, {time.perf_counter() - t_dec:.1f} s", flush=True)
     return dec, sfc, grid
 
@@ -379,7 +379,7 @@ def decode_projected(ctx, path, tmpdir, rec, inv, sfc_keys=None):
     rayon_prev = os.environ.get("RAYON_NUM_THREADS")
     os.environ["RAYON_NUM_THREADS"] = str(max(1, _cores.usable() // max(1, len(jobs))))
     try:
-        with ThreadPoolExecutor(max_workers=len(jobs)) as ex:
+        with ThreadPoolExecutor(max_workers=min(len(jobs), _cores.usable())) as ex:
             for got in ex.map(one, jobs.items()):
                 for key, a in got.items():
                     if key[0] == "pl":
@@ -434,7 +434,10 @@ def _derive_and_decode(ctx, rec, pl, plev, sfc, sfc_keys):
     import cupy as cp
     from namgpu.init import init_gfs_decode as gd
     # Missing (bitmap) points: the sanitiser fills from present neighbours; MISSING marks them.
-    pl = cp.where(pl == MISSING, cp.float32(np.nan), pl)
+    # In place, one level of one field at a time. THE BREAKAGE THIS PREVENTS (31 Dec 2026): a second copy of HRRR's ten fields
+    # on 40 levels of 1799 x 1059 points (2.8 GiB) beside the first, and every HRRR start stopped with 11 GiB free.
+    for a in pl.reshape(-1, *pl.shape[2:]):
+        a[...] = cp.where(a == MISSING, cp.float32(np.nan), a)
     if rec["pl_derive"]:
         srec.derive_pl(rec, pl, plev, PL_ORDER)
     if rec["sfc_derive"]:
@@ -568,8 +571,17 @@ extern "C" __global__ void ring_step(const float* __restrict__ a, const unsigned
         // square grid): the neighbours in the next row and in this one reach max(reach) columns east and west, the
         // reach of the more poleward row, so one ring is about one row length on the sphere in every direction. A
         // reach of half the circle or more takes the whole row once, in column order (the pole row: every column
-        // is the same point, and each takes the same mean). Sums in double: up to a few thousand neighbours.
+        // is the same point, and each takes the same mean). Sums of up to a few thousand neighbours: a float and the
+        // digits it drops (Knuth's two-sum), or double with NAMGPU_ALL32=0.
+#ifdef NAMGPU_ALL32
+        float s = 0.0f, e = 0.0f, c = 0.0f;
+#define RING_ADD(v) { const float v_ = (v), t_ = s + v_, b_ = t_ - s; e += (s - (t_ - b_)) + (v_ - b_); s = t_; c += 1.0f; }
+#define RING_MEAN ((s + e) / c)
+#else
         double s = 0.0, c = 0.0;
+#define RING_ADD(v) { s += (double)(v); c += 1.0; }
+#define RING_MEAN ((float)(s / c))
+#endif
         for (int dj = -1; dj <= 1; ++dj) {
             const int jj = j - dj;
             if (jj < 0 || jj >= ny) continue;
@@ -578,7 +590,7 @@ extern "C" __global__ void ring_step(const float* __restrict__ a, const unsigned
             if (periodic && 2 * kk + 1 >= nx) {
                 for (int ii = 0; ii < nx; ++ii) {
                     if (jj == j && ii == i) continue;
-                    if (!m[row + ii]) { s += (double)a[row + ii]; c += 1.0; }
+                    if (!m[row + ii]) RING_ADD(a[row + ii])
                 }
             } else {
                 for (int di = -kk; di <= kk; ++di) {
@@ -586,11 +598,11 @@ extern "C" __global__ void ring_step(const float* __restrict__ a, const unsigned
                     int ii = i - di;
                     if (periodic) { ii = (ii % nx + nx) % nx; }
                     else if (ii < 0 || ii >= nx) continue;
-                    if (!m[row + ii]) { s += (double)a[row + ii]; c += 1.0; }
+                    if (!m[row + ii]) RING_ADD(a[row + ii])
                 }
             }
         }
-        if (c > 0.0) { ao[t] = (float)(s / c); mo[t] = 0; }
+        if (c > 0) { ao[t] = RING_MEAN; mo[t] = 0; }
         else { ao[t] = a[t]; mo[t] = 1; }
         return;
     }
@@ -651,7 +663,8 @@ def _ring_fill_many(arrs, missing, rings=2000, lon_periodic=True, grid=None):
     import cupy as cp
     global _RING_KERNEL
     if _RING_KERNEL is None:
-        _RING_KERNEL = cp.RawKernel(_RING_STEP, "ring_step")
+        from namgpu import kernels
+        _RING_KERNEL = cp.RawKernel(_RING_STEP, "ring_step", options=("-DNAMGPU_ALL32",) if kernels.all32() else ())
     a = cp.ascontiguousarray(cp.stack([cp.asarray(x, dtype=cp.float32) for x in arrs]))
     m = cp.ascontiguousarray(cp.stack([cp.asarray(x) for x in missing]).astype(cp.uint8))
     nk, ny, nx = a.shape
@@ -1055,23 +1068,38 @@ def load_static(ctx):
 SOIL_FROM_ENV = "NAMGPU_SOIL_FROM"
 # raw_sfc entries that are the land-surface soil state (--soil-from picks their source); the static entries are the
 # NAM grid's own in every start and are not merged
-SOIL_RAW = ("TSOIL", "SOILW", "CNWAT", "TSOIL_3M")
+SOIL_RAW = ("TSOIL", "SOILW", "SOILW_RUC", "CNWAT", "TSOIL_3M")
 # --soil-from gfs-moisture: the source's soil temperature (TSOIL, TSOIL_3M) with the fallback's soil moisture and canopy
 # water. A HRRR start's RUC soil moisture read at Noah depths is drier than Noah's (RUC and Noah soil tables differ):
 # 2 m dewpoint bias -3.7 F at +12 h against -2.2 F with GFS soil, while its soil temperature gave the best 2 m
 # temperature (MAE 2.9 F against 3.9 F with GFS soil; 2026-01-23 12Z).
-SOIL_MOISTURE_RAW = ("SOILW", "CNWAT")
+SOIL_MOISTURE_RAW = ("SOILW", "SOILW_RUC", "CNWAT")
 STATIC_RAW = ("LAND", "ALBDO", "VEG", "SFCR", "VGTYP", "SOTYP")
 MERGE_3D_H = ("T", "Q")
 MERGE_3D_V = ("U", "V")
 MERGE_2D = ("PD", "PSFC_OUT", "PSFC", "SOILHGT", "PSHLTR", "TSHLTR", "QSHLTR", "U10", "V10", "TH10", "Q10")
 
 
+RUC_SOIL = "ruc_soil"        # ctx.tables: the source's nine RUC soil levels on the H grid, and the suite row's key that asks for them
+
+
+def takes_ruc_soil(ctx) -> bool:
+    """Whether the run's physics suite reads its soil on RUC's nine levels (config.start_soil_levels: 9 for a suite whose row
+    says "ruc_soil", unless start_soil_levels is 4).
+    THE DEFECT IT MENDS (31 Dec 2026, HRRR start of 21 May 2024 18Z, 343 x 400 at 3 km, hrrr_next): the HRRR row's soil moisture
+    is GFS's, chosen for the native Noah land model, in four layers; at the surface it gave RUC 0.25 m3/m3 on the mean of the
+    land where HRRR has 0.20. At +3 h, 429 stations: 2.3 F too cool and 1.6 F too moist with it, 1.0 F and 0.3 F with HRRR's nine levels."""
+    from namgpu import config
+    return getattr(ctx, "cfg", None) is not None and config.start_soil_levels(ctx.cfg.raw) == 9
+
+
 def soil_from(ctx, row) -> str:
     """Where the start's soil state comes from: "source" (the row's own) or another SOURCES row the row lists (rap:
-    "gfs"). First set wins: ctx.soil_from (woof-nam run --soil-from), NAMGPU_SOIL_FROM, configfile soil_from."""
+    "gfs"). First set wins: ctx.soil_from (woof-nam run --soil-from), NAMGPU_SOIL_FROM, configfile soil_from; then the
+    source's own for a suite with RUC on a source that has RUC soil (takes_ruc_soil), else the row's default."""
     v = getattr(ctx, "soil_from", None) or os.environ.get(SOIL_FROM_ENV) or \
-        (ctx.cfg.raw.get("soil_from") if getattr(ctx, "cfg", None) is not None else None) or         row.get("soil_default", "source")
+        (ctx.cfg.raw.get("soil_from") if getattr(ctx, "cfg", None) is not None else None) or \
+        ("source" if takes_ruc_soil(ctx) else row.get("soil_default", "source"))
     v = str(v).strip().lower()
     allowed = tuple(row.get("soil_from", ("source",)))
     if v not in allowed:
@@ -1100,6 +1128,7 @@ def stage(ctx, name, row):
     So outside the source and above its top this start is exactly the GFS start."""
     fb = row.get("fallback")
     sf = soil_from(ctx, row)
+    ctx.tables.pop(RUC_SOIL, None)
     if not fb:
         return _stage_one(ctx, name, row)
     import cupy as cp
@@ -1138,6 +1167,8 @@ def stage(ctx, name, row):
                 raw[k] = keep_raw[k]
             else:
                 raw[k] = _blend(a, keep_raw[k], wh if a.ndim == 2 else wh[None]).astype(a.dtype)
+        if RUC_SOIL in ctx.tables:
+            ctx.tables[RUC_SOIL]["share"] = cp.asnumpy(wh)      # outside the source the four layers of the fallback stand
         sw = ctx.tables.get("source_warm")
         if sw is not None:
             sw["CW"] *= w3h
@@ -1155,6 +1186,20 @@ def stage(ctx, name, row):
           f"{name} below {top / 100:g} hPa (blend {fb.get('top_blend_pa', 2000.0) / 100:g} hPa), soil from "
           f"{info['soil_from']}", flush=True)
     return info
+
+
+def ruc_levels(sfc, land_src, h2, grid, name) -> dict:
+    """The source's soil temperature and moisture at RUC's nine levels on the H grid, filled from land and sampled as the four
+    layers are. On the host: the suite reads them once, at its first call."""
+    import cupy as cp
+    n = len(srec.RUC_SOIL_NODES)
+    out = {"source": name}
+    for k, node in (("temperature", "STN"), ("moisture", "SMN")):
+        a = [sfc[f"{node}{i}"] for i in range(n)]
+        full = _ring_fill_many(a, [(x == MISSING) | ~land_src for x in a], lon_periodic=grid.lon_periodic, grid=grid)
+        out[k] = cp.asnumpy(cp.stack([h2(x) for x, _ in full]))
+    out["share"] = np.ones(out["moisture"].shape[1:], np.float32)
+    return out
 
 
 def _stage_one(ctx, name, row):
@@ -1256,6 +1301,8 @@ def _stage_one(ctx, name, row):
         "VGTYP": cp.rint(static["VGTYP"]).astype(cp.int32),
         "SOTYP": cp.rint(static["SOTYP"]).astype(cp.int32),
     }
+    if not nleft and "STN0" in sfc and takes_ruc_soil(ctx) and soil_from(ctx, row) == "source":
+        ctx.tables[RUC_SOIL] = ruc_levels(sfc, land_src, h2, grid, name)
     raw["WTMP"] = raw["TMP_SFC"]
     nice = sea_ice_column(raw)
     if nice:
@@ -1270,7 +1317,13 @@ def _stage_one(ctx, name, row):
         raise ValueError(f"{UNIT}: soil_moisture_scale {sms} must be positive (zero would leave no soil water)")
     if sms != 1.0:
         raw["SOILW"] = cp.ascontiguousarray(cp.clip(raw["SOILW"] * cp.float32(sms), 0.02, 0.6))
+        if RUC_SOIL in ctx.tables:              # the nine levels a RUC suite reads instead of those four layers
+            w = ctx.tables[RUC_SOIL]
+            w["moisture"] = np.clip(w["moisture"] * np.float32(sms), 0.02, 0.6)
         print(f"{UNIT}: soil moisture of the start scaled by {sms} (configfile soil_moisture_scale)", flush=True)
+
+    from namgpu.init import ruc_water
+    ruc_water.add(ctx, raw, name, row, spacing=None if grid.proj is not None else (grid.dlat, grid.dlon))
 
     # Shelter / 10 m state (NMMB reads it from its input file; sources.shelter_state). Source 2 m T moved
     # from the source terrain to the NAM terrain with the standard lapse rate 6.5 K/km; source 2 m q kept;

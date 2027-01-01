@@ -35,6 +35,7 @@ scratch poison A/B, state.py), and the identity check runs both arms from one sa
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import time
 
@@ -52,6 +53,26 @@ def card_gate(gate) -> None:
     _GATE[0] = gate
     if gate is not None and hasattr(gate, "running"):
         gate.running()
+
+
+def card_turns(path: dict, columns: int) -> None:
+    """Tell the follower whether its own pieces of card work must take turns: on the fit memory path (`path`,
+    state.memory_path) when this grid leaves no room for two of them (cardgate.short_of_room)."""
+    g = _GATE[0]
+    if g is None or not hasattr(g, "turns"):
+        return
+    on = path["path"] == "fit"
+    if on:
+        from namgpu import cardgate
+        from namgpu.physics.rrtm import rrtm_call
+        pool = float(os.environ.get("NAMGPU_RRTM_POOL_GIB", rrtm_call.FIT_POOL_GIB))
+        limit = os.environ.get("NAMGPU_FORECAST_POOL_LIMIT", "").strip()      # the nest door's (forecast_start)
+        if limit.isdigit() and int(limit) > 0:
+            pool = min(pool, int(limit) / 2**30)
+        if os.environ.get("NAMGPU_COMPACT_POOL", "").isdigit():               # the small form's own limit (compact.configure)
+            pool = int(os.environ["NAMGPU_COMPACT_POOL"]) / 2**30
+        on = cardgate.short_of_room(int(columns), float(path["card_gib"]), pool)
+    g.turns(on)
 
 
 def card_release() -> None:
@@ -101,6 +122,9 @@ def setup() -> dict:
         cp.cuda.set_allocator(pool.malloc)
     else:
         pool = cp.get_default_memory_pool()
+        bound = int(os.environ.get("NAMGPU_COMPACT_POOL", "0"))
+        if bound and (not pool.get_limit() or bound < pool.get_limit()):
+            pool.set_limit(size=bound)
         if cap != "0":
             import threading
             OOM = cp.cuda.memory.OutOfMemoryError
@@ -180,6 +204,24 @@ def forecast_start(stream=None) -> None:
     _STATE["pool"].set_limit(size=_STATE.get("ceiling", 0))   # CuPy's own limit again (0 = none)
     if cp.cuda.get_allocator() is _STATE["capped"]:  # not wrapped by someone else (tools/vram_audit.py hooks it)
         cp.cuda.set_allocator(_STATE["plain"])
+
+
+@contextlib.contextmanager
+def to_the_ceiling():
+    """In here the pool may grow up to the run's ceiling (CUPY_GPU_MEMORY_LIMIT, or the forecast's) with no step in between;
+    after it the limit is again what the pool holds. For a call into a package that asks CuPy's pool itself, past this module.
+    THE BREAKAGE THIS PREVENTS (31 Dec 2026): rapv5 stopped with OutOfMemoryError at 1.85 GiB of a ceiling of 3.73. gpuwm asks
+    the pool itself for its 32-bit copies of the Thompson tables, and nothing raised the step's limit for that request."""
+    p, stepping = _STATE.get("pool"), _STATE.get("cap") == "all" or not _STATE.get("lifted", True)
+    if p is None or not stepping:
+        yield
+        return
+    p.set_limit(size=_STATE.get("ceiling", 0))
+    try:
+        yield
+    finally:
+        top, held = _STATE.get("ceiling", 0), max(p.total_bytes(), 1 << 20)
+        p.set_limit(size=min(held, top) if top else held)
 
 
 def pool():

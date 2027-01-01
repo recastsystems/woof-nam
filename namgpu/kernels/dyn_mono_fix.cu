@@ -64,6 +64,166 @@
 // Fortran order; the product (sn - s1p)*dvol is formed in float and then promoted to double.
 
 #include "nmmb_common.cuh"
+#ifdef NAMGPU_ALL32
+// The sums in binary32 (the default): each partial and each total is a pair of floats (float2_sum.cuh), added in the
+// order of the binary64 form below, so one card and several give the same words here too.
+#include "float2_sum.cuh"
+
+// One block per local row j: the row's partial sums P[j][2*k0 + sign] over (l, warp) in a fixed strided order and a
+// fixed shared-memory tree. A row's value depends only on that row's points, so it is the same on any card that owns
+// the row. Entries outside kss..kse are written 0.
+extern "C" __global__ void mono_row_partials(
+    const int jm, const int lm, const int nwx, const int kss, const int kse, const int ntr,
+    const float2* __restrict__ wpart,      // [kse-kss+1, 2, LM, JM, NWX]
+    float2* __restrict__ rowp)             // [JM, 2*NTR]
+{
+    const int j0 = blockIdx.x;
+    const int tid = threadIdx.x;           // blockDim.x == 256
+    __shared__ float2 sh[256];
+    const int n = lm * nwx;
+    for (int e = 0; e < 2 * ntr; ++e) {
+        const int k0 = e >> 1, sgn = e & 1;
+        const int ks = k0 + 1;
+        if (ks < kss || ks > kse) {
+            if (tid == 0) rowp[(size_t)j0 * 2 * ntr + e] = make_float2(0.0f, 0.0f);
+            continue;
+        }
+        const int kk = ks - kss;
+        const float2* src = wpart + ((size_t)(kk * 2 + sgn) * lm) * jm * nwx;
+        float2 acc = make_float2(0.0f, 0.0f);
+        for (int t = tid; t < n; t += 256) {
+            const int l0 = t / nwx, w = t - l0 * nwx;
+            acc = f2_add(acc, src[((size_t)l0 * jm + j0) * nwx + w]);
+        }
+        sh[tid] = acc;
+        __syncthreads();
+        for (int s = 128; s > 0; s >>= 1) {
+            if (tid < s) sh[tid] = f2_add(sh[tid], sh[tid + s]);
+            __syncthreads();
+        }
+        if (tid == 0) rowp[(size_t)j0 * 2 * ntr + e] = sh[0];
+        __syncthreads();
+    }
+}
+
+// xsums[e] = sum over the GLOBAL rows in order j = 1..JMG of P[j][e]. growp holds the ranks' owned-row blocks
+// [nranks][nmax][2*NTR] (rank r's first nown[r] rows valid), ranks in row order, so this visits rows 1..JMG in order on
+// any number of cards. One card: nranks 1, nmax = nown[0] = JM, growp = rowp.
+extern "C" __global__ void mono_rows_total(
+    const int nranks, const int nmax, const int* __restrict__ nown, const int ntr, const int kss, const int kse,
+    const float2* __restrict__ growp, float2* __restrict__ xsums)
+{
+    const int e = blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= 2 * ntr) return;
+    const int ks = (e >> 1) + 1;
+    float2 acc = make_float2(0.0f, 0.0f);
+    if (ks >= kss && ks <= kse) {
+        for (int r = 0; r < nranks; ++r) {
+            const float2* blk = growp + (size_t)r * nmax * 2 * ntr;
+            for (int q = 0; q < nown[r]; ++q) acc = f2_add(acc, blk[(size_t)q * 2 * ntr + e]);
+        }
+    }
+    xsums[e] = acc;
+}
+// dyn_mono_fix with one thread per cell and species (grid.z = lm * (kse - kss + 1)). A warp whose 32 cells the limiter left as
+// they are adds nothing: its sums are zero without the shuffles. A NaN is not equal to zero, so it goes into the sums.
+extern "C" __global__ void dyn_mono_fix_fast(
+    const int im, const int jm, const int lm, const int idtadt,
+    const int kss, const int kse, const int ntr, const int use_allreduce,
+    const float* __restrict__ s,
+    float* __restrict__ s1,
+    float* __restrict__ tcs,
+    const float* __restrict__ pd,
+    const float* __restrict__ dare,
+    const float* __restrict__ dsg2,
+    const float* __restrict__ pdsg1,
+    const int joff, const int jmg, const int nwx,
+    float2* __restrict__ wpart)
+{
+    const int i0 = blockIdx.x * blockDim.x + threadIdx.x;
+    const int j0 = blockIdx.y * blockDim.y + threadIdx.y;
+    const int lk = blockIdx.z;
+    const int kk = lk / lm;
+    const int l0 = lk % lm;
+    const int ks = kss + kk;
+    if (ks > kse || l0 >= lm) return;
+    const int k0 = ks - 1;
+    if (k0 < 0 || k0 >= ntr) return;
+
+    const int jg = j0 + joff;
+    const int interior = (i0 >= 1 && i0 <= im - 2 && jg >= 1 && jg <= jmg - 2 && j0 >= 1 && j0 <= jm - 2);
+    float2 pos = make_float2(0.0f, 0.0f);
+    float2 neg = make_float2(0.0f, 0.0f);
+    float dsp_f = 0.0f;
+
+    if (interior) {
+        const float steep = 1.0f - 0.040f * (float)idtadt;
+        const float dvol = (dsg2[l0] * pd[IDX2(i0, j0, im)] + pdsg1[l0]) * dare[j0];
+        const int lm1 = (l0 > 0) ? (l0 - 1) : 0;
+        const int lp1 = (l0 < lm - 1) ? (l0 + 1) : (lm - 1);
+        const size_t ix = IDX4(i0, j0, l0, k0, im, jm, lm);
+        const float sq = s1[ix] + tcs[ix];
+        const float s1p = sq * sq;
+        tcs[ix] = s1p - s[ix];
+
+        float sminh = s[IDX4(i0 - 1, j0 - 1, l0, k0, im, jm, lm)];
+        float smaxh = sminh;
+#define MONO_HF(ii, jj) { const float v_ = s[IDX4((ii), (jj), l0, k0, im, jm, lm)]; sminh = fminf(sminh, v_); smaxh = fmaxf(smaxh, v_); }
+        MONO_HF(i0,     j0 - 1)
+        MONO_HF(i0 + 1, j0 - 1)
+        MONO_HF(i0 - 1, j0    )
+        MONO_HF(i0,     j0    )
+        MONO_HF(i0 + 1, j0    )
+        MONO_HF(i0 - 1, j0 + 1)
+        MONO_HF(i0,     j0 + 1)
+        MONO_HF(i0 + 1, j0 + 1)
+#undef MONO_HF
+        const float sc = s[ix];
+        float sminv, smaxv;
+        if (l0 > 0 && l0 < lm - 1) {
+            const float sa = s[IDX4(i0, j0, l0 - 1, k0, im, jm, lm)];
+            const float sb = s[IDX4(i0, j0, l0 + 1, k0, im, jm, lm)];
+            sminv = fminf(fminf(sa, sc), sb);
+            smaxv = fmaxf(fmaxf(sa, sc), sb);
+        } else if (l0 == 0) {
+            const float sb = s[IDX4(i0, j0, lp1, k0, im, jm, lm)];
+            sminv = fminf(sc, sb);
+            smaxv = fmaxf(sc, sb);
+        } else {
+            const float sa = s[IDX4(i0, j0, lm1, k0, im, jm, lm)];
+            sminv = fminf(sa, sc);
+            smaxv = fmaxf(sa, sc);
+        }
+        const float smin = fminf(sminh, sminv);
+        const float smax = fmaxf(smaxh, smaxv);
+        float sn = s1p;
+        if (sn > steep * smax) sn = smax;
+        if (sn < smin) sn = smin;
+        dsp_f = (sn - s1p) * dvol;
+        if (use_allreduce) {
+            if (dsp_f > 0.0f) pos.x = dsp_f;
+            else neg.x = dsp_f;
+        } else {
+            s1[ix] = dsp_f;
+        }
+    }
+
+    if (use_allreduce) {
+        if (__any_sync(0xffffffffu, dsp_f != 0.0f)) {
+#pragma unroll
+            for (int off = 16; off > 0; off >>= 1) {
+                pos = f2_add(pos, f2_shfl_down(pos, off));
+                neg = f2_add(neg, f2_shfl_down(neg, off));
+            }
+        }
+        if ((threadIdx.x & 31) == 0 && j0 < jm) {
+            const size_t base = (((size_t)(kk * 2) * lm + l0) * jm + j0) * nwx + blockIdx.x;
+            wpart[base] = pos;
+            wpart[base + (size_t)lm * jm * nwx] = neg;
+        }
+    }
+}
+#else  // NAMGPU_ALL32
 
 extern "C" __global__ void dyn_mono_fix(
     const int im,                          // IM
@@ -260,3 +420,104 @@ extern "C" __global__ void mono_rows_total(
     }
     xsums[e] = acc;
 }
+#ifdef NAMGPU_FAST_KERNELS
+// dyn_mono_fix with one thread per cell and species (grid.z = lm * (kse - kss + 1)). A warp whose 32 cells the limiter left as
+// they are adds nothing: its sums are zero without the shuffles. A NaN is not equal to zero, so it goes into the sums.
+extern "C" __global__ void dyn_mono_fix_fast(
+    const int im, const int jm, const int lm, const int idtadt,
+    const int kss, const int kse, const int ntr, const int use_allreduce,
+    const float* __restrict__ s,
+    float* __restrict__ s1,
+    float* __restrict__ tcs,
+    const float* __restrict__ pd,
+    const float* __restrict__ dare,
+    const float* __restrict__ dsg2,
+    const float* __restrict__ pdsg1,
+    const int joff, const int jmg, const int nwx,
+    double* __restrict__ wpart)
+{
+    const int i0 = blockIdx.x * blockDim.x + threadIdx.x;
+    const int j0 = blockIdx.y * blockDim.y + threadIdx.y;
+    const int lk = blockIdx.z;
+    const int kk = lk / lm;
+    const int l0 = lk % lm;
+    const int ks = kss + kk;
+    if (ks > kse || l0 >= lm) return;
+    const int k0 = ks - 1;
+    if (k0 < 0 || k0 >= ntr) return;
+
+    const int jg = j0 + joff;
+    const int interior = (i0 >= 1 && i0 <= im - 2 && jg >= 1 && jg <= jmg - 2 && j0 >= 1 && j0 <= jm - 2);
+    double pos = 0.0;
+    double neg = 0.0;
+    float dsp_f = 0.0f;
+
+    if (interior) {
+        const float steep = 1.0f - 0.040f * (float)idtadt;
+        const float dvol = (dsg2[l0] * pd[IDX2(i0, j0, im)] + pdsg1[l0]) * dare[j0];
+        const int lm1 = (l0 > 0) ? (l0 - 1) : 0;
+        const int lp1 = (l0 < lm - 1) ? (l0 + 1) : (lm - 1);
+        const size_t ix = IDX4(i0, j0, l0, k0, im, jm, lm);
+        const float sq = s1[ix] + tcs[ix];
+        const float s1p = sq * sq;
+        tcs[ix] = s1p - s[ix];
+
+        float sminh = s[IDX4(i0 - 1, j0 - 1, l0, k0, im, jm, lm)];
+        float smaxh = sminh;
+#define MONO_HF(ii, jj) { const float v_ = s[IDX4((ii), (jj), l0, k0, im, jm, lm)]; sminh = fminf(sminh, v_); smaxh = fmaxf(smaxh, v_); }
+        MONO_HF(i0,     j0 - 1)
+        MONO_HF(i0 + 1, j0 - 1)
+        MONO_HF(i0 - 1, j0    )
+        MONO_HF(i0,     j0    )
+        MONO_HF(i0 + 1, j0    )
+        MONO_HF(i0 - 1, j0 + 1)
+        MONO_HF(i0,     j0 + 1)
+        MONO_HF(i0 + 1, j0 + 1)
+#undef MONO_HF
+        const float sc = s[ix];
+        float sminv, smaxv;
+        if (l0 > 0 && l0 < lm - 1) {
+            const float sa = s[IDX4(i0, j0, l0 - 1, k0, im, jm, lm)];
+            const float sb = s[IDX4(i0, j0, l0 + 1, k0, im, jm, lm)];
+            sminv = fminf(fminf(sa, sc), sb);
+            smaxv = fmaxf(fmaxf(sa, sc), sb);
+        } else if (l0 == 0) {
+            const float sb = s[IDX4(i0, j0, lp1, k0, im, jm, lm)];
+            sminv = fminf(sc, sb);
+            smaxv = fmaxf(sc, sb);
+        } else {
+            const float sa = s[IDX4(i0, j0, lm1, k0, im, jm, lm)];
+            sminv = fminf(sa, sc);
+            smaxv = fmaxf(sa, sc);
+        }
+        const float smin = fminf(sminh, sminv);
+        const float smax = fmaxf(smaxh, smaxv);
+        float sn = s1p;
+        if (sn > steep * smax) sn = smax;
+        if (sn < smin) sn = smin;
+        dsp_f = (sn - s1p) * dvol;
+        if (use_allreduce) {
+            if (dsp_f > 0.0f) pos = (double)dsp_f;
+            else neg = (double)dsp_f;
+        } else {
+            s1[ix] = dsp_f;
+        }
+    }
+
+    if (use_allreduce) {
+        if (__any_sync(0xffffffffu, dsp_f != 0.0f)) {
+#pragma unroll
+            for (int off = 16; off > 0; off >>= 1) {
+                pos += __shfl_down_sync(0xffffffffu, pos, off);
+                neg += __shfl_down_sync(0xffffffffu, neg, off);
+            }
+        }
+        if ((threadIdx.x & 31) == 0 && j0 < jm) {
+            const size_t base = (((size_t)(kk * 2) * lm + l0) * jm + j0) * nwx + blockIdx.x;
+            wpart[base] = pos;
+            wpart[base + (size_t)lm * jm * nwx] = neg;
+        }
+    }
+}
+#endif  // NAMGPU_FAST_KERNELS
+#endif  // NAMGPU_ALL32

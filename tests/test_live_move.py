@@ -77,3 +77,12 @@ def test_a_table_as_long_as_the_reach_is_no_field(tmp_path, n):
     assert np.array_equal(env.cut_owner(0, r, c), owners[0][:, r, c])
     assert np.array_equal(env.cut_owner(1, r, c), owners[1][..., c])
     assert np.array_equal(env.cut_owner(3, r, c), owners[3][r])
+
+
+def test_two_moves_in_a_row_write_each_frame_once():
+    """Moves at 15 and 30 min: the frame at 45 min belongs to both (30 and 15 min after), and two writers raced on its file."""
+    from types import SimpleNamespace
+    from namgpu.nest import live_move
+    first, second = SimpleNamespace(frames={288, 432}), {432, 576}
+    live_move.frames_once([first], second)
+    assert first.frames == {288} and second == {432, 576}

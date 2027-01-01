@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.3.6 (2027-01-01)
+
+- New: `--physics-suite hrrr_next` in `woof-nam run` and `woof-nam nest` (experimental, off by default): HRRR-Next, which is `hrrrv5` with MYNN-EDMF v6.1.1, the newer RUC and four added stages: wet growth of hail with its S-band reflectivity, the winter boundary layer, land flux, and radiation shading by anvils and hills. It needs gpuwm 3.1.5 or newer, and radiation shading runs on one card; README "The HRRR-Next suite".
+- New: the whole forecast and the fields computed for its GRIB2 products run in 32 bits on the card (README "Fast arithmetic"; `NAMGPU_ALL32=0` gives the default run of 0.3.5, `NAMGPU_AS_RELEASE=0.3.5` that of every suite it had).
+- Changed: the program that writes the GRIB2 files holds 0.8 GiB of the card, 5.1 before, and writes a 12 km file in 6.2 s, 7.1 before. Of the file's 449 records 443 are the same; six (absolute vorticity at five levels, relative humidity at the freezing level) move by one packing step at a few points. The 12 km forecast with its GRIB2 files peaks at 25.4 GiB of a 32 GB card.
+- New: the program `woof-nam fetch-bridges` brings writes the files of NOAA's five nests too (`woof-nam nest --products`). It had to be built by hand before.
+- Faster: on an RTX 5090 the 12 km forecast to 84 h with its GRIB2 files takes 18.3 s a forecast hour, 20.0 with 0.3.5; a 3 km nest of 1,500 km with its GRIB2 files 12.5 s, 13.1 with 0.3.5.
+- New: the 12 km forecast from GFS runs on a 16 GB card, with its GRIB2 files hour by hour: 84 h in 68.8 minutes on an RTX 5070 Ti (README "The 12 km forecast on a 16 GB card"). A card with room for the ordinary form, 24 GB or more, runs that one as before. With `hrrr_next` the whole grid runs from GFS on one card with 22 GiB free; it asked for 52.7 GiB. So do `hrrrv5` (at most 20.2 GiB held) and `rapv5` (21.0 GiB).
+- Changed: this version needs gpuwm 3.1.5 or newer, below 3.2. `pip install --upgrade recast-woof-nam` installs it too.
+- New: `woof-nam run --check` prints the memory and the time of a run before anything is fetched.
+- New: `MAX_HAIL_DIAM` in the history of a run with wet hail.
+- Changed: from an HRRR, RAP or RRFS start the suites `hrrrv5`, `rapv5` and `hrrr_next` begin with that model's own nine soil levels. Temperature and dew point at stations gain on both days compared (README "How `hrrrv5`, `rapv5` and `hrrr_next` start and run"). `start_soil_levels: 4` keeps the four layers.
+- Changed: `hrrrv5` and `rapv5` run gpuwm's 32-bit forms, as `hrrr_next` does. A 6 h forecast of 343 x 400 cells with `hrrrv5` takes 3.1 min on an RTX 5090, 5.8 before. `GPUWM_FAST_DEFAULTS=0` keeps the ordinary kernels.
+- Fixed: `hrrrv5` and `rapv5` have gpuwm's corrections of the land surface, the microphysics and the clouds radiation sees, which gpuwm's own runs had (plants insulate the soil from the skin; dew, melted snow and canopy water are counted once; radiation takes the ice at its own size).
+- Fixed: with `hrrrv5` and `rapv5` the soil temperature, soil water and canopy water in the history (`TSLB`, `SMOIS`, `SH2O`, `CANWAT`) stood at the start's values through the whole forecast, and a nest inside such a run began from them. They follow the forecast now.
+- Fixed: a nest with one of these suites inside a run with the NAM's Noah soil places that run's soil water on RUC's soils; the history names its land model (`SOIL_MODEL`).
+- New: `NAMGPU_AS_RELEASE=0.3.5` gives the words of 0.3.5 again: it takes back together every change of a default forecast listed here.
+- Changed: the advection, the limiter and the update of the tracers take every species in one launch per stage. The forecast is the same word for word.
+- Fixed: a nest with `hrrrv5` of about 340 x 400 cells in tiles of 16,000 columns stopped with OutOfMemoryError at the door's own memory limit, 0.3 GiB short, on a card with room. The plan holds it.
+- Changed: a start from HRRR, RAP or RRFS needs less card memory: the source's levels are prepared in place, one at a time. A small 3 km nest from HRRR starts with 9.5 GiB of the card free, 12 before. The start is the same word for word.
+- Fixed: the work memory the column schemes of an ArWen suite share stood idle on the card through the dynamics. It is given back after every physics call; the forecast is the same word for word.
+- Fixed: a forecast with the suites `hrrrv5` or `rapv5` lost the start's cloud, rain and snow in its first step. The digital filter leaves 1e-20 in the empty species, which was read as water, so the start's own (from HRRR, RAP, RRFS or a parent) was not taken. It is now. Forecasts with these two suites change from the first step on; `NAMGPU_CONFIG_SET=start_water=false` gives the start of 0.3.5.
+- Fixed: from a GFS, GEFS, ECMWF or ERA5 start the suites `hrrrv5` and `rapv5` copied the source's soil water into the RUC land surface as it stood. The same number is wet ground in one model and dry ground in another. The start now keeps how wet the ground is between its wilting point and its field capacity, with gpuwm's own function and tables, and `hrrr_next` begins the same way. Starts from HRRR, RAP and RRFS are the same. `NAMGPU_CONFIG_SET=start_soil_rescaled=false` gives the start of 0.3.5.
+- Fixed: Thompson microphysics with aerosols, computed in more than one band of rows, filled the first band alone with its aerosol profile when the start ran the digital filter, and took the surface emission of every band from the last one. A nest from a run with aerosols had no emission; it has.
+- Fixed: a run with gpuwm's Thompson, aerosol-aware Thompson or P3 in place of the NAM's microphysics (`conus12-mp8`, `-mp28`, `-p3`) stopped with KeyError when it was resumed. It goes on word for word.
+- Fixed: a nest that moved at two storm fixes in a row (`--move-nest` with `--move-every-min 15`) stopped with FileNotFoundError on a history file: both moves wrote the same frame.
+- Fixed: on several cards the suites `hrrrv5` and `rapv5` took their one grid spacing from each card's own rows. They take the whole domain's.
+
 ## 0.3.5
 
 - New: `woof-nam nest` takes `--physics-suite`, with the suites of `woof-nam run`.

@@ -145,8 +145,33 @@ def to_earth_h(u, v, ie_e, ie_n, je_e, je_n, xp=np):
     return ub * ie_e + vb * je_e, ub * ie_n + vb * je_n
 
 
+def stream_3d(ctx):
+    """On a compact run the history writer rotates the two model winds on demand."""
+    from namgpu.state import compact_on
+    return getattr(ctx, "history_stream", False) and compact_on()
+
+
+def component(ctx, east):
+    """One 3-D component in the shared history buffer. The spare interface plane takes
+    the other output of the same rotation kernel, one model level at a time."""
+    from namgpu import kernels
+    g, st = ctx.grid, ctx.st
+    im, jm, lm = int(g.im), int(g.jm), int(g.lm)
+    k3 = kernels.get(UNIT, KERNEL_3D)
+    args = (np.int32(1), np.int32(im), np.int32(jm), *h_coefficients(ctx))
+    grid = kernels.grid_2d(im, jm, 1)
+    scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
+    with scope:
+        buf = st.add("H_STREAM", (lm + 1, jm, im))
+        spare = buf[lm]
+        for k in range(lm):
+            out = (buf[k], spare) if east else (spare, buf[k])
+            k3(grid, kernels.BLOCK_2D, args + (st.U[k], st.V[k]) + out)
+    return buf[:lm]
+
+
 def run(ctx):
-    """Write UEARTH/VEARTH and UE10/VE10 from the grid-relative state winds."""
+    """Rotate the surface winds. Also rotate all model levels unless the writer streams them."""
     from namgpu import kernels
 
     st = ctx.st
@@ -156,14 +181,15 @@ def run(ctx):
         if need not in st.fields:
             raise RuntimeError(f"io-wind-rotate: {need} missing (the surface layer or the start writes it)")
     ie_e, ie_n, je_e, je_n = h_coefficients(ctx)
-    ue = st.add("UEARTH", (lm, jm, im))
-    ve = st.add("VEARTH", (lm, jm, im))
     ue10 = st.add("UE10", (jm, im))
     ve10 = st.add("VE10", (jm, im))
-    k3 = kernels.get(UNIT, KERNEL_3D)
     k2 = kernels.get(UNIT, KERNEL_10M)
     args = (np.int32(im), np.int32(jm), ie_e, ie_n, je_e, je_n)
     scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
     with scope:
-        k3(kernels.grid_2d(im, jm, lm), kernels.BLOCK_2D, (np.int32(lm),) + args + (st.U, st.V, ue, ve))
+        if not stream_3d(ctx):
+            ue = st.add("UEARTH", (lm, jm, im))
+            ve = st.add("VEARTH", (lm, jm, im))
+            k3 = kernels.get(UNIT, KERNEL_3D)
+            k3(kernels.grid_2d(im, jm, lm), kernels.BLOCK_2D, (np.int32(lm),) + args + (st.U, st.V, ue, ve))
         k2(kernels.grid_2d(im, jm, 1), kernels.BLOCK_2D, args + (st["U10"], st["V10"], ue10, ve10))

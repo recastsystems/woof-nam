@@ -79,6 +79,8 @@ def options() -> tuple:
         extra += (f"-D{FAST_KERNELS_DEFINE}",)
         if fast_math():
             extra += (f"-D{FAST_MATH_DEFINE}",)
+            if all32():
+                extra += (f"-D{ALL32_DEFINE}",)
     return OPTIONS + extra
 
 
@@ -156,6 +158,14 @@ FAST_MATH_DEFINE = "NAMGPU_FAST_MATH"
 FAST_MATH_LEVELS = {"1": 1, "2": 2}
 FAST_MATH_DEFAULT = 1
 
+#: The rest of the forecast in 32 bits, on by default with the fast switch above: the forecast loop, its GRIB2
+#: products and the start (what the start keeps in 64 bits is named, with the reason, in F64_KEPT). The members marked
+#: ALL32_MEMBERS below. NAMGPU_ALL32=0 is the one setting back: the run is then 0.3.5's default run, word for word.
+#: Surrounding spaces are ignored; anything but "0" is on. Read through all32() alone, by the kernels' options and by
+#: the callers that size a buffer.
+ALL32_ENV = "NAMGPU_ALL32"
+ALL32_DEFINE = "NAMGPU_ALL32"
+
 #: Every member of the one fast switch, as (name, level): level 1 is NAMGPU_FAST_MATH=1, level 2 adds the long-step
 #: profile (=2 runs both). A member is named here, in README "Speed and memory" (the line that starts with its
 #: name in backticks), and in the code that reads fast_math() / fast_profile.level(). Each moves the forecast.
@@ -171,6 +181,10 @@ FAST_MATH_MEMBERS = (
     ("rad-driver-powers", 1),      # the radiation driver's powers in binary32
     ("coriolis-uv-fused", 1),      # fused Coriolis and horizontal momentum advection
     ("optional-schemes-binary32", 1),  # Grell-Freitas, YSU, revised surface layer, UGWP orography in binary32
+    ("tracer-sums-binary32", 1),   # the tracer limiter's domain sums as pairs of floats, its rescale in binary32
+    ("sines-binary32", 1),         # sines and cosines of the loop without the library's binary64 branch (trig32.cuh)
+    ("tables-binary32", 1),        # solar constant, aerosol climatology, short-wave table, GRIB2 values on the card
+    ("products-binary32", 1),      # membrane sea-level pressure and precipitation type of the GRIB2 products
     ("long-step", 2),              # 12 km parent: dt 27 3/11 s in place of 25 s
     ("physics-every-6", 2),        # 12 km parent: turbulence, surface, convection, microphysics every 6 steps
     ("advection-every-4", 2),      # 12 km parent: tracer and passive advection every 4 steps
@@ -181,7 +195,26 @@ FAST_MATH_MEMBERS = (
 #: The defines whose blocks are written ``#ifdef D`` / ``#else  // D`` / ``#endif  // D`` in the kernel files, so that
 #: default_text() reads the released text with all of them off. FER_NODSS is defined by phys_fer_fer_hires_fast.cu
 #: alone (the Ferrier column without its diagnostics, for the fast kernels' d_ss == 1 call).
-MARKED_DEFINES = (KERNEL_GUARDS_DEFINE, FAST_KERNELS_DEFINE, FAST_MATH_DEFINE, "FER_NODSS", PINNED_FMA_DEFINE)
+MARKED_DEFINES = (KERNEL_GUARDS_DEFINE, FAST_KERNELS_DEFINE, FAST_MATH_DEFINE, "FER_NODSS", PINNED_FMA_DEFINE,
+                  ALL32_DEFINE)
+
+#: The members NAMGPU_ALL32=0 takes back (each is also off wherever the binary32 physics is).
+ALL32_MEMBERS = ("tracer-sums-binary32", "sines-binary32", "tables-binary32", "products-binary32")
+
+_SINE = "the library's sine and cosine: their binary64 branch is for arguments above 105,615 and never runs here; "
+#: What the default build keeps in binary64, kernel file -> reason. None of it is in the forecast loop or its products
+#: (tests/test_forecast_is_32bit.py: any other kernel with a 64-bit instruction fails by name).
+F64_KEPT = {
+    "init_static_build": "once per surface file: where each model point lies in the 30-arcsecond land and terrain "
+                         "data; binary32 moves the points by metres, and one beside a pixel's edge takes other land",
+    "init_vcoord_recover": "once per start: the least-squares fit of the model levels, sums over 800,000 columns",
+    "init_grid_consts": _SINE + "kept so that the grid keeps its words",
+    "init_grid_geo": _SINE + "kept so that the grid keeps its words",
+    "init_gwd_orog": _SINE + "kept so that the terrain statistics keep their words",
+    "phys_gwd_init": _SINE + "kept so that the wind rotation keeps its words",
+    "phys_ugwp_oro": _SINE + "an option (--gwd ugwp)",
+    "phys_rad_radconst": "no forecast launches it",
+}
 
 
 #: Set by select_released_path(): the default level is 0 for the rest of this process.
@@ -215,6 +248,16 @@ def fast_math() -> bool:
     """The binary32 physics: level 1 or 2 with the fast kernels on (the default, see FAST_MATH_ENV). Callers test
     ``fast_math() and LAUNCH_HOOK is None``; fast_math_refusal() names the one combination that is refused."""
     return fast_math_level_set() > 0 and fast_kernels()
+
+
+def all32() -> bool:
+    """The rest of the forecast in 32 bits: on with the binary32 physics unless NAMGPU_ALL32 is exactly "0" or
+    NAMGPU_AS_RELEASE asks for an earlier version's words, and never while namgpu.ad records (its kernels follow the
+    released text)."""
+    import os
+    from namgpu import config
+    return (fast_math() and LAUNCH_HOOK is None and os.environ.get(ALL32_ENV, "").strip() != "0"
+            and not config.as_release())
 
 
 def fast_math_refusal() -> str | None:

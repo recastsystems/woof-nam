@@ -59,6 +59,10 @@ def family(microphysics) -> str:
     k = str(microphysics).strip()
     return FAMILY.get(k, k)
 NUM_TRACERS_MET = 3       # module_SOLVER_INTERNAL_STATE.F90:943
+# A species whose largest value is no more than this holds nothing. The advection (the forecast's and the digital filter's, as
+# in the Fortran) floors every species at 1e-20, so an empty one is not zero after the filter. (WRF's Thompson scheme takes the
+# same 1e-15 for its aerosols.)
+EMPTY_SPECIES = 1.0e-15
 INDX_Q, INDX_CW, INDX_Q2 = 1, 2, 3   # module_SOLVER_INTERNAL_STATE.F90:1382,1391,1400; VARS_STATE:797
 SLOT_NAMES = ("INDX_Q", "INDX_CW", "INDX_Q2", "INDX_QC", "INDX_QI", "INDX_QR", "INDX_QS",
               "INDX_QG", "INDX_NI", "INDX_NR", "INDX_WATER_START", "INDX_WATER_END",

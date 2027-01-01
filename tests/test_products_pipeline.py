@@ -121,3 +121,56 @@ def test_a_written_hour_is_published_while_the_next_frame_is_built(tmp_path: Pat
     res = P.run(run, out=tmp_path / "out", follow=True, poll_s=0.0, set_name="awphys", workers=4)
     assert waited == {"hour0_published_during_frame1": True}
     assert len(res["files"]) == 2 and not res["errors"]
+
+
+def test_compact_replay_finishes_writer_before_next_frame(tmp_path, monkeypatch):
+    """The writer holds card and host space until its finisher returns."""
+    import threading
+    from namgpu import cardgate
+    run = tmp_path / "run"
+    run.mkdir()
+    if cardgate.create(run) is None:
+        pytest.skip("no flock")
+    (run / cardgate.DIR / cardgate.DEFER).touch()
+    for h in (12, 13):
+        (run / f"wrfout_d01_2026-01-23_{h}:00:00").write_bytes(b"x")
+    next_frame = threading.Event()
+    events = []
+
+    def start(f, *args, **kwargs):
+        hour = f.name[-8:-6]
+        events.append(("frame", hour))
+        if hour == "13":
+            next_frame.set()
+        return f
+
+    def finish(f):
+        hour = f.name[-8:-6]
+        if hour == "12":
+            next_frame.wait(0.1)
+        events.append(("writer", hour))
+        return {"file": f.name, "history": f.name, "fhr": int(hour) - 12, "bytes": 1, "records": 1,
+                "frame_s": 0.0, "writer_s": 0.0}
+
+    monkeypatch.setattr(P, "_start_hour", start)
+    monkeypatch.setattr(P, "_finish_hour", finish)
+    result = P.run(run, workers=4, set_name="awphys")
+    assert len(result["files"]) == 2 and not result["errors"]
+    assert events == [("frame", "12"), ("writer", "12"), ("frame", "13"), ("writer", "13")]
+
+
+def test_deferred_follow_reports_missing_scheduled_frame(tmp_path, monkeypatch):
+    import json
+    from namgpu import cardgate, outputs
+
+    out = tmp_path / "products"
+    gate = cardgate.create(tmp_path)
+    if gate is None:
+        pytest.skip("no flock on this platform")
+    (gate / cardgate.DEFER).touch()
+    (tmp_path / "forecast-receipt.json").write_text("{}")
+    missing = "wrfout_d01_2026-01-23_12:00:00"
+    monkeypatch.setattr(outputs, "files", lambda *args: {missing})
+    result = P.run(tmp_path, out=out, follow=True, set_name="awphys", workers=1)
+    assert missing in result["errors"][0]
+    assert json.loads((out / "DONE").read_text()) == {"files": 0, "errors": 1}

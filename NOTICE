@@ -36,6 +36,10 @@ Origins
 |                                | (namgpu/physics/rrtmg_wrf/)                         |                               |
 | TEMPO microphysics (NCAR/NOAA) | runs from gpuwm-hex (hexcore), not shipped here;    | Apache-2.0                    |
 |                                | glue namgpu/kernels/phys_tempo_driver.cu            |                               |
+| HRRR-Next suite: MYNN-EDMF     | through gpuwm.core, not shipped here (gpuwm's NOTICE | Apache-2.0 (MYNN: NOAA,       |
+| v6.1.1, MYNN-SFC v6.1.0, NOAA  | names each source and commit); chosen by the row    | UCAR/NCAR, CU/CIRES; the four |
+| GSL's RUC, gpuwm's four stages | hrrr_next of namgpu/parm/physics_suites.json        | stages: gpuwm); RUC: US       |
+|                                |                                                     | Government work               |
 | NCEP NMMB Noah tables (HMON    | namgpu/data/fix/noah/ (PROVENANCE.txt)              | US Government data            |
 | fix set)                       |                                                     |                               |
 | WRF Noah tables (v4.6.1)       | namgpu/data/noah_tables/                            | WRF public-domain statement   |

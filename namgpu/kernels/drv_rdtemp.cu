@@ -33,6 +33,9 @@
 // constants below are its float value; single-precision sinf/cosf/asinf/acosf.
 
 #include "nmmb_common.cuh"
+#ifdef NAMGPU_ALL32
+#include "trig32.cuh"      // sinf, cosf, tanf without the library's 64-bit branch for huge arguments
+#endif  // NAMGPU_ALL32
 
 #define RD_PI      3.1415926f
 #define RD_PI2     (2.0f * RD_PI)

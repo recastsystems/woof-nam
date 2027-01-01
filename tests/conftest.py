@@ -9,3 +9,6 @@ the default in its own process (tests/test_fast_paths_real_state_gpu.py). An ope
 import os
 
 os.environ.setdefault("NAMGPU_FAST_MATH", "0")
+
+# a script for a card, run by hand; its name fits pytest and it asks for the card on import
+collect_ignore = ["run_swrad_test.py"]

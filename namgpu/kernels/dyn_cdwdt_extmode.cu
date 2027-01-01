@@ -38,6 +38,9 @@
 // The MPI/OpenMP looplimits split (ENABLE_SMP) is dropped.
 
 #include "nmmb_common.cuh"
+#ifdef NAMGPU_ALL32
+#include "trig32.cuh"      // sinf, cosf, tanf without the library's 64-bit branch for huge arguments
+#endif  // NAMGPU_ALL32
 
 extern "C" __global__ void dwdt_extmode_col(
     const int IM, const int JM, const int LM,

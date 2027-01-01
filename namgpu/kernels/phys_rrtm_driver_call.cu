@@ -65,6 +65,9 @@
 // Constants: module_CONSTANTS (R, CP, EP_2 = R/R_V, EPSQ) from nmmb_common.cuh; RRTM module PARAMETERs
 // below from module_RA_RRTM.F90 lines 57, 74-86, 287.
 #include "nmmb_common.cuh"
+#ifdef NAMGPU_ALL32
+#include "trig32.cuh"      // sinf, cosf, tanf without the library's 64-bit branch for huge arguments
+#endif  // NAMGPU_ALL32
 #include "phys_fer_fpvs.cu"
 
 #define RRTM_NTRAC      9

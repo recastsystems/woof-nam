@@ -45,7 +45,7 @@ def run(ctx, isolar: int = 0, solar_dir: str | None = None):
     import cupy as cp
 
     if KEY_SOLC0 not in ctx.tables:
-        ctx.tables[KEY_SOLC0] = cp.zeros(1, dtype=cp.float64)
+        ctx.tables[KEY_SOLC0] = cp.zeros(1, dtype=cp.float32 if kernels.all32() else cp.float64)
         ctx.tables[KEY_ISOLFLG] = cp.zeros(1, dtype=cp.int32)
     solc0 = ctx.tables[KEY_SOLC0]
     isolflg = ctx.tables[KEY_ISOLFLG]

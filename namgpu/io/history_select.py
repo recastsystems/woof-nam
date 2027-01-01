@@ -44,7 +44,8 @@ PRESETS = {
     "full": None,
     # W is in: the awphys VVEL/DZDT records need it every hour
     "products": ("PSFC", "HGT", "T2", "Q2", "U10", "V10", "MSLP", "MSLET", "RAINNC", "RAINC",
-                 "COMPOSITE", "T", "QVAPOR", "QCLOUD", "QRAIN", "QICE", "QSNOW", "PRES", "PH", "U", "V", "W", "REFL_10CM")
+                 "COMPOSITE", "T", "QVAPOR", "QCLOUD", "QRAIN", "QICE", "QSNOW", "PRES", "PH", "U", "V", "W", "REFL_10CM",
+                 "MAX_HAIL_DIAM")
     + PRODUCT_CARRIERS,
     "state": ("PSFC", "HGT", "T", "QVAPOR", "QCLOUD", "QRAIN", "QICE", "QSNOW", "PRES", "PH", "U", "V", "W"),
 }
@@ -52,7 +53,7 @@ DEFAULT_PRESET = "products"
 DEFAULT_FULL_EVERY = "3h"
 # Every name io-history-fields can write (io_history_fields.run), for checking a list before the run starts.
 KNOWN = ("PSFC", "HGT", "T", "PRES", "PH", "QVAPOR", "QCLOUD", "QRAIN", "QICE", "QSNOW", "U10", "V10", "RAINNC",
-         "RAINC", "U", "V", "W", "T2", "Q2", "MSLP", "REFL_10CM", "COMPOSITE", "MSLET") + PRODUCT_CARRIERS
+         "RAINC", "U", "V", "W", "T2", "Q2", "MSLP", "REFL_10CM", "COMPOSITE", "MSLET", "MAX_HAIL_DIAM") + PRODUCT_CARRIERS
 
 
 def parse(spec: str):

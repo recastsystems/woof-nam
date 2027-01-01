@@ -26,6 +26,9 @@
 // array. Operation order is the Fortran order: T(NN) = 2*X*T(NN-1) - T(NN-2), evaluated as
 // ((2*X)*T(NN-1)) - T(NN-2).
 #include "nmmb_common.cuh"
+#ifdef NAMGPU_ALL32
+#include "trig32.cuh"      // sinf, cosf, tanf without the library's 64-bit branch for huge arguments
+#endif  // NAMGPU_ALL32
 
 // Fortran PI = 4*ATAN(1.D0) is evaluated in double and stored as REAL: the float nearest pi.
 #define DOLPH_PI 3.14159265358979323846f

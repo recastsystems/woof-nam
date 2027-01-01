@@ -34,7 +34,7 @@ def run(ctx, kss: int | None = None, kse: int | None = None):
     tab = ctx.tables.get("indx") if hasattr(ctx, "tables") else None
     if tab is not None and int(tab["NUM_TRACERS_TOTAL"]) != ntr:
         raise ValueError(f"dyn-updates: TRACERS has {ntr} slots, Fortran NUM_TRACERS_TOTAL is "
-                         f"{int(tab[NUM_TRACERS_TOTAL])}")
+                         f"{int(tab['NUM_TRACERS_TOTAL'])}")
     kss = 1 if kss is None else int(kss)
     kse = ntr if kse is None else int(kse)
     if not (1 <= kss <= kse <= ntr):
@@ -42,8 +42,9 @@ def run(ctx, kss: int | None = None, kse: int | None = None):
 
     tend = st.add("TRACERS_TEND", (ntr, lm, jm, im))
 
-    kern = kernels.get(UNIT, KERNEL)
-    grid = kernels.grid_2d(im, jm, lm)
+    fast = kernels.fast_kernels() and kernels.LAUNCH_HOOK is None      # one thread per cell and species, the same words
+    kern = kernels.get(UNIT, "dyn_updates_fast" if fast else KERNEL)
+    grid = kernels.grid_2d(im, jm, lm * (kse - kss + 1) if fast else lm)
     block = kernels.BLOCK_2D
     args = (
         np.int32(lm), np.int32(im), np.int32(jm), np.int32(ntr),

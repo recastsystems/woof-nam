@@ -37,6 +37,9 @@
 // No MPI/halo or OpenMP lines in this routine apart from the ESMF calls (dropped, single card).
 
 #include "nmmb_common.cuh"
+#ifdef NAMGPU_ALL32
+#include "trig32.cuh"      // sinf, cosf, tanf without the library's 64-bit branch for huge arguments
+#endif  // NAMGPU_ALL32
 
 extern "C" __global__ void dfi_dolph_window(float* __restrict__ window, const int m,
                                             const float deltat, const float taus)

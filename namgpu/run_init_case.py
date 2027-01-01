@@ -47,7 +47,8 @@ def main(argv=None):
     except ValueError as e:
         raise SystemExit(f"woof-nam init: refused: {e}") from None
     from namgpu import config as _config
-    why = _config.level_refusal(_config.load())
+    _cfg = _config.load()
+    why = _config.level_refusal(_cfg) or _config.suite_parts_refusal(_cfg)
     if why:
         raise SystemExit(f"woof-nam init: refused: {why}")
     rs = domains.ensure_static(paths.case_dir(a.case), domains.start_of(paths.case_dir(a.case)), a.source)

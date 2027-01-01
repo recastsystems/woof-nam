@@ -196,3 +196,18 @@ def test_hrrr_soil_default_is_gfs_moisture():
     assert gfs_start.soil_from(ctx, sources.SOURCES["rap"]) == "source"           # unmeasured rows keep theirs
     ctx.soil_from = "source"
     assert gfs_start.soil_from(ctx, sources.SOURCES["hrrr"]) == "source"
+
+
+def test_a_suite_with_ruc_takes_the_sources_own_soil(monkeypatch):
+    """hrrr_next reads HRRR's nine soil levels: GFS's moisture, tuned for the Noah model, had left its warm sector 2 F too cool."""
+    from types import SimpleNamespace
+    from namgpu.init import gfs_start
+    monkeypatch.delenv(gfs_start.SOIL_FROM_ENV, raising=False)
+    monkeypatch.delenv("NAMGPU_PHYSICS_SUITE", raising=False)
+    ctx = SimpleNamespace(cfg=SimpleNamespace(raw={"physics_suite": "hrrr_next"}))
+    assert gfs_start.takes_ruc_soil(ctx) and gfs_start.soil_from(ctx, sources.SOURCES["hrrr"]) == "source"
+    ctx.soil_from = "gfs-moisture"                                 # what a run names itself stands
+    assert gfs_start.soil_from(ctx, sources.SOURCES["hrrr"]) == "gfs-moisture"
+    for name in ("nam", "woof-nam-next-12km"):
+        other = SimpleNamespace(cfg=SimpleNamespace(raw={"physics_suite": name}))
+        assert not gfs_start.takes_ruc_soil(other) and gfs_start.soil_from(other, sources.SOURCES["hrrr"]) == "gfs-moisture"

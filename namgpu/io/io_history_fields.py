@@ -198,7 +198,10 @@ def run(ctx):
         raise RuntimeError(
             f"io-history-fields: microphysics {mp!r} has no CWM/F_ICE/F_RAIN couple ported; "
             f"only {MICROPHYSICS_PORTED} are. The history would read stale condensate.")
-    for need in ("UE10", "VE10", "UEARTH", "VEARTH"):
+    from namgpu.io import io_wind_rotate
+    compact = io_wind_rotate.stream_3d(ctx)
+    required = ("UE10", "VE10") if compact else ("UE10", "VE10", "UEARTH", "VEARTH")
+    for need in required:
         if need not in st.fields:
             raise RuntimeError(
                 f"io-history-fields: {need} missing; io-wind-rotate must run first")
@@ -261,6 +264,11 @@ def run(ctx):
             st.PINT, st.FIS, st.ACPREC_TOT, cup_tot, psfc, hgt, rainnc, rainc,
         ))
 
+    if compact:
+        ue3 = StreamField(s3, lambda: io_wind_rotate.component(ctx, True))
+        ve3 = StreamField(s3, lambda: io_wind_rotate.component(ctx, False))
+    else:
+        ue3, ve3 = st.UEARTH, st.VEARTH
     # T2: the 2 m air temperature (NMMB's TSHLTR is the 2 m potential temperature, parm/nam_phy_state.txt).
     t2 = _history_t2(st, s2, scope)
     out = {
@@ -278,8 +286,8 @@ def run(ctx):
         "V10": (st.VE10, DIMS2),
         "RAINNC": (rainnc, DIMS2),
         "RAINC": (rainc, DIMS2),
-        "U": (st.UEARTH, DIMS3),
-        "V": (st.VEARTH, DIMS3),
+        "U": (ue3, DIMS3),
+        "V": (ve3, DIMS3),
         "W": (st["W"], DIMS3),
         "T2": (t2, DIMS2),
         "Q2": (st["QSHLTR"], DIMS2),
@@ -339,22 +347,33 @@ def run(ctx):
     # The model's own (nonhydrostatic) interface pressures, for the products' isobaric heights
     out["PINT"] = (st.PINT, DIMS3S)
     if "Q2" in st.fields and tuple(st["Q2"].shape) == s3:
-        tke = st.add("H_TKE_PBL", s3)
-        with scope:
-            tke[...] = st["Q2"] * cp.float32(0.5)       # MYJ Q2 = 2 TKE (parm/nam_phy_state.txt)
+        # MYJ Q2 = 2 TKE (parm/nam_phy_state.txt)
+        if compact:
+            def fill_tke():
+                with scope:
+                    buf = st.add("H_STREAM", s3s)[:lm]
+                    cp.multiply(st["Q2"], cp.float32(0.5), out=buf)
+                return buf
+            tke = StreamField(s3, fill_tke)
+        else:
+            tke = st.add("H_TKE_PBL", s3)
+            with scope:
+                tke[...] = st["Q2"] * cp.float32(0.5)
         out["TKE_PBL"] = (tke, DIMS3)
     if "REFL_10CM" in st.fields:
         refl3, comp = _refl_conv(ctx, s2, s3, scope)
         out["REFL_10CM"] = (refl3, DIMS3)
         out["COMPOSITE"] = (comp, DIMS2)
+    if "MAX_HAIL_DIAM" in st.fields:
+        out["MAX_HAIL_DIAM"] = (st["MAX_HAIL_DIAM"], DIMS2)
     if handoff_on(ctx.cfg):
         out.update(handoff_fields(ctx, scope))
     with scope:                                # on the history's stream, after the fills it reads
-        out.update(map_2d(out))                # MSLET: a light frame's map drawer runs no relaxation
+        out.update(map_2d(out, compact=compact))  # MSLET: a light frame's map drawer runs no relaxation
     return out
 
 
-def map_2d(out) -> dict:
+def map_2d(out, *, compact=False) -> dict:
     """MSLET, the membrane sea-level pressure (namgpu.products.memslp.membrane_slp, Pa), computed here on the card from
     this history time's own arrays: T, QVAPOR and PRES on the levels memslp.from_history reads, PINT at the ground and
     HGT, as float32 and bottom-up as the file holds them (the state is top-down: history.py flips on the host), the
@@ -376,7 +395,9 @@ def map_2d(out) -> dict:
 
     hgt = dev("HGT")
     ps = dev("PINT", 1)[0]
-    p = dev("PRES")
+    # Compact output reads pressure from H_STREAM directly. Recompute it there after
+    # theta and vapour have used the same buffer, avoiding a second full pressure array.
+    p = device_array(out["PRES"][0])[::-1] if compact else dev("PRES")
     lm = p.shape[0]
     top = memslp.levels_for(ps)
     nk = lm
@@ -387,6 +408,8 @@ def map_2d(out) -> dict:
                 break
     nk = max(nk, 3)
     th, qv = dev("T", nk), dev("QVAPOR", nk)
+    if compact:
+        p = device_array(out["PRES"][0])[::-1]
     f["MSLET"] = (cp.asarray(memslp.membrane_slp(cp, th, qv, p[:nk], ps, hgt)), DIMS2)
     return f
 
@@ -503,7 +526,18 @@ def handoff_attrs(ctx) -> dict:
             "PARENT_IM": np.int32(g.im), "PARENT_JM": np.int32(g.jm), "PARENT_LM": np.int32(g.lm),
             "PARENT_LNSH": np.int32(cfg.lnsh), "PARENT_LNSV": np.int32(cfg.lnsv),
             "PARENT_PT": float(g.pt), "PARENT_PDTOP": float(g.pdtop), "PARENT_DT": float(cfg.dt),
-            **_start_credit(ctx)}
+            **_soil_model(ctx), **_start_credit(ctx)}
+
+
+def _soil_model(ctx) -> dict:
+    """SOIL_MODEL: whose soil water this run's SMOIS is, for a nest that runs another land model (init/ruc_water.py)."""
+    import os
+    from namgpu import config
+    from namgpu.physics import suites
+    if config.as_release():
+        return {}
+    ruc = suites.row(suites.selected(ctx.cfg.raw)).get("ruc_soil") or os.environ.get("NAMGPU_LSM", "").strip().lower() == "ruc"
+    return {"SOIL_MODEL": "ruc" if ruc else "noah"}
 
 
 def _start_credit(ctx) -> dict:

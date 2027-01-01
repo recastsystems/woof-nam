@@ -137,6 +137,8 @@ class ShimState:
             arr = getattr(self, a)
             if arr is not None:
                 arr[...] = tr[s - 1][J][::-1]
+        if self.mp_physics == 28:
+            self.nwfa2d[...] = self._emission()[j0:j1]
         if self._p3:
             tho, qvo = self._p3_old()
             self.th_old[...] = tho[J][::-1]
@@ -148,6 +150,23 @@ class ShimState:
         st = self._ctx.st
         s3 = (self.nz,) + tuple(st["T"].shape[1:])
         return st.add("P3_TH_OLD", s3), st.add("P3_QV_OLD", s3)
+
+    def _emission(self):
+        """The scheme's surface emission of water-friendly aerosol (WRF QNWFA2D), made once at its start and read by every
+        call. It is a field of the whole domain: the shim's own is one band's, and a restart set carries this one."""
+        return self._ctx.st.add("NWFA2D", tuple(self._ctx.st["T"].shape[1:]))
+
+    def store_emission(self, own):
+        """After the domain-start fill: the emission of the owned rows. Where the aerosol came with the start (a set, a
+        parent), the fill did not run: the emission of the same profile, a function of the levels' heights alone."""
+        a0, a1 = own
+        j0 = self.rows[0]
+        if not float(self.nwfa2d.max()) > 0.0:
+            from gpuwm.core.thompson_aerosol_state import launch_aerosol_init_profile  # noqa: PLC0415
+            none, two = self._cp.zeros_like(self.nwfa), self._cp.zeros_like(self.nifa)
+            launch_aerosol_init_profile(self.php[:self.nz] / np.float32(self._g), none, two, self.nwfa2d,
+                                        fill_ccn=True, fill_in=False)
+        self._emission()[a0:a1] = self.nwfa2d[a0 - j0:a1 - j0]
 
     def store_aerosol(self, own):
         """After the domain-start CCN/IN fill: the profile goes into the TRACERS slots of the owned rows (every column)."""

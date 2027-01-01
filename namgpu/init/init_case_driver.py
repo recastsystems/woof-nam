@@ -154,6 +154,8 @@ def run(ctx, only=None, log=print) -> dict:
             # hand the init temporaries cached in the CuPy pool back to the driver first
             from namgpu import devmem  # noqa: PLC0415
             devmem.release(ctx.stream)
+            if getattr(ctx.st, "_late", None):
+                ctx.st.allocate_deferred()
         try:
             mod.run(ctx)
         except Exception as e:
@@ -168,6 +170,9 @@ def run(ctx, only=None, log=print) -> dict:
                 ctx.tables.pop(_k, None)
         if uid == "init-vcoord-recover":
             from namgpu.init import sources  # noqa: PLC0415
+            if getattr(ctx.st, "_late", None):
+                from namgpu.state import release_init_leftovers
+                release_init_leftovers(ctx)
             sources.release_staged(ctx, keep=())     # staged decode inputs are dead from here on
         if uid == "drv-physics-initialize":
             from namgpu.init import init_native_atm  # noqa: PLC0415

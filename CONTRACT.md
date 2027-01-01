@@ -254,7 +254,8 @@ gas_update reopens the CO2 file during the forecast. Paths a unit writes must be
   physics-<scheme> -> `namgpu/physics/<scheme>`, init -> `namgpu/init`, io -> `namgpu/io`,
   driver -> `namgpu/steps`.
 - Fast numerics: NVRTC with `--fmad=true` (FMA on), IEEE division/sqrt, no `--use_fast_math`.
-  `float` everywhere the Fortran is `kfpt`; `double` only where it declares `kdbl`.
+  `float` everywhere the Fortran is `kfpt`; `double` only where it declares `kdbl`, and there beside a binary32 form
+  that the default forecast runs (`NAMGPU_FAST_MATH`, `NAMGPU_ALL32`; README "Fast arithmetic").
 - Tables (Ferrier `MY_GROWTH`, `MASSR`, `VENTR`; BMJ `ttblex`; MYJ/JSFC `PSIM/PSIH`; RRTM k-tables)
   are built once at init by the scheme's `*-init` unit, uploaded once into `ctx.tables`.
 

@@ -95,10 +95,11 @@ def _alloc(ctx):
     import cupy as cp
 
     t = ctx.tables
-    if KEY_IDX not in t:
+    dt = cp.float32 if kernels.all32() else cp.float64
+    if KEY_IDX not in t or t[KEY_CMIX].dtype != dt:       # a restart set may carry the other width
         t[KEY_IDX] = cp.zeros((JMXAE, IMXAE, NXC), dtype=cp.int32)
-        t[KEY_CMIX] = cp.zeros((JMXAE, IMXAE, NXC), dtype=cp.float64)
-        t[KEY_DENN] = cp.zeros((JMXAE, IMXAE, 2), dtype=cp.float64)
+        t[KEY_CMIX] = cp.zeros((JMXAE, IMXAE, NXC), dtype=dt)
+        t[KEY_DENN] = cp.zeros((JMXAE, IMXAE, 2), dtype=dt)
         t[KEY_KPRF] = cp.zeros((JMXAE, IMXAE), dtype=cp.int32)
     if KEY_IVOL not in t:
         t[KEY_IVOL] = cp.zeros((10, 4, 12), dtype=cp.int32)
@@ -149,6 +150,18 @@ def trop_update(ctx, imon, aeros_path):
     ctx.tables[PROVENANCE_KEY]["trop_sha256"] = digest
     idx, cmix, kprf, denn = parse_trop_month(aeros_path, imon)
     t = ctx.tables
+    if t[KEY_CMIX].dtype == cp.float32:
+        # the 2,664 cells are filled where the file is read; the card gets the words phys_rrtm_aer_property reads
+        # (it always took these tables rounded to float32)
+        cmixg = cmix.copy()
+        tem = np.ones(cmix.shape[:2])
+        for c in range(NXC - 1):
+            tem = tem - cmix[..., c]                 # aer_trop_fill's order
+        cmixg[..., NXC - 1] = tem
+        denng = np.stack([denn, np.where(kprf >= 6, cmix[..., NXC - 1], 0.0)], axis=-1)
+        for key, v in ((KEY_IDX, idx), (KEY_CMIX, cmixg), (KEY_DENN, denng), (KEY_KPRF, kprf)):
+            t[key][...] = cp.asarray(np.ascontiguousarray(v, dtype=t[key].dtype))
+        return t[KEY_IDX], t[KEY_CMIX], t[KEY_DENN], t[KEY_KPRF]
     k = kernels.get(UNIT, KERNEL)
     scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
     with scope:

@@ -9,11 +9,23 @@ frame and its writer process had taken that memory, and the driver refused the f
 it happened depended on when the follower's hour started. The follower already waits and reruns when it is the one
 refused (products._start_hour_fits); nothing made it step aside for the forecast.
 
-How it works. Two lock files in <run>/.card-gate, made by the forecast's door before it starts the follower:
+How it works. Lock files in <run>/.card-gate, made by the forecast's door before it starts the follower:
 
   hold  the follower takes it shared for every piece of card work (the frame's carriers computed on the card, and
         each writer process from its start to its exit) and drops it when that work has given its memory back.
   turn  a turnstile in front of `hold`: the follower passes through it (shared, for an instant) before every hold.
+  one   there only when the card has no room for two of the follower's pieces beside the forecast (short_of_room;
+        Forecast.turns): the follower takes it alone before every hold, so its own pieces of card work come one after
+        the other. Breakage it prevents: hour N's writer and hour N+1's frame (1,666 MiB on the 12 km grid) meet beside
+        the forecast's radiation on a card they fill (2026-12-31, an RTX 5090: 32,094 of 32,607 MiB with a writer
+        that held 5,268). The radiation's own share is rrtm_call.FIT_POOL_GIB. Where there is
+        room the two pieces run side by side, because in turns a nest's GRIB2 files fell about 5 s further behind
+        with every hour.
+
+  defer only on compact runs on a card without room for one piece beside the forecast (compact.beside).
+        The forecast holds it from before the follower starts through exec or exit, when its CUDA
+        context goes away. The follower waits before it reads a frame. This also covers resumed runs,
+        where some frames can already exist when the follower starts.
 
 When the driver refuses a request that the forecast's pool may take (devmem's allocator), the forecast claims the
 card: it locks `turn` exclusively, so no new follower work can start, then locks `hold` exclusively, which it gets
@@ -51,6 +63,21 @@ except ImportError:  # a platform without flock: no gate; the follower's own wai
 DIR = ".card-gate"
 STATE = "forecast"          # the forecast's state line (module text)
 STATE_BYTES = 64
+DEFER = "defer"             # present: post one hour at a time, after the forecast process has shed its context
+ONE = "one"                 # present: one piece of the follower's card work at a time (module text)
+# What a run with its follower holds at its largest on the fit memory path, measured on an RTX 5090 (2026-12-31, 954 x
+# 835): the forecast outside its pool (local memory, context) 2,908 MiB; the follower's two pieces, frame 1,666 and
+# writer 790, together 3.1 KB per column, and a fixed part for a small grid's two contexts.
+OUTSIDE_POOL_GIB = 2.84
+PIECES_GIB, PIECES_KB_PER_COLUMN = 1.0, 3.1
+PIECE_GIB = 1.63            # the larger of the two, the frame
+
+
+def short_of_room(columns: int, card_gib: float, pool_gib: float) -> bool:
+    """True when two of the follower's pieces side by side, beside a forecast whose pool grows to `pool_gib`, would
+    leave less than 1 GiB of the card free (module text, `one`)."""
+    pieces = PIECES_GIB + columns * PIECES_KB_PER_COLUMN / 2**20
+    return pool_gib + OUTSIDE_POOL_GIB + pieces + 1.0 > card_gib
 
 
 def gate_dir(run_dir) -> Path:
@@ -65,8 +92,24 @@ def create(run_dir) -> Path | None:
     d.mkdir(parents=True, exist_ok=True)
     for n in ("turn", "hold"):
         (d / n).touch()
+    (d / DEFER).unlink(missing_ok=True)
+    (d / ONE).unlink(missing_ok=True)         # the forecast says so itself, once it knows its memory path (turns)
     (d / STATE).unlink(missing_ok=True)       # a state line of an earlier run in this folder is not this forecast's
     return d
+
+
+def wait_for_forecast(run_dir) -> bool:
+    """Wait before staging a compact run's first product. True also for a replay of such a run,
+    so the replay uses the same one-frame limit. No CUDA access while waiting."""
+    if fcntl is None:
+        return False
+    try:
+        f = (gate_dir(run_dir) / DEFER).open("rb")
+    except FileNotFoundError:
+        return False
+    with f:
+        fcntl.flock(f.fileno(), fcntl.LOCK_SH)
+    return True
 
 
 def _alive(pid: int) -> bool:
@@ -129,13 +172,14 @@ def wait_release(run_dir, since: int, timeout_s: float, beat=None, poll_s: float
 class Hold:
     """One piece of the follower's card work. release() (or the end of the process) drops it."""
 
-    def __init__(self, fd=None):
-        self.fd = fd
+    def __init__(self, fd=None, one=None):
+        self.fd, self.one = fd, one
 
     def release(self) -> None:
-        fd, self.fd = self.fd, None
-        if fd is not None:
-            os.close(fd)                      # closing the descriptor drops its lock
+        fd, one, self.fd, self.one = self.fd, self.one, None, None
+        for f in (fd, one):
+            if f is not None:
+                os.close(f)                   # closing the descriptor drops its lock
 
     def __enter__(self):
         return self
@@ -150,24 +194,36 @@ def hold(run_dir) -> Hold:
     d = gate_dir(run_dir)
     if fcntl is None or not (d / "hold").is_file() or not (d / "turn").is_file():
         return Hold()
-    turn = os.open(d / "turn", os.O_RDWR)
+    one = None
+    try:                                      # before the turnstile: nobody waits for `one` with the card in hand
+        one = os.open(d / ONE, os.O_RDWR)
+    except FileNotFoundError:
+        pass
     try:
-        fcntl.flock(turn, fcntl.LOCK_SH)      # waits here while the forecast claims the card
-        fd = os.open(d / "hold", os.O_RDWR)
+        if one is not None:
+            fcntl.flock(one, fcntl.LOCK_EX)   # waits here while another piece of the follower's is on the card
+        turn = os.open(d / "turn", os.O_RDWR)
         try:
-            fcntl.flock(fd, fcntl.LOCK_SH)    # the forecast locks `hold` only while it has `turn`
-        except BaseException:
-            os.close(fd)
-            raise
-    finally:
-        os.close(turn)
-    return Hold(fd)
+            fcntl.flock(turn, fcntl.LOCK_SH)  # waits here while the forecast claims the card
+            fd = os.open(d / "hold", os.O_RDWR)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH)    # the forecast locks `hold` only while it has `turn`
+            except BaseException:
+                os.close(fd)
+                raise
+        finally:
+            os.close(turn)
+    except BaseException:
+        if one is not None:
+            os.close(one)
+        raise
+    return Hold(fd, one)
 
 
 class Forecast:
     """The forecast's side of the gate (registered with devmem.card_gate)."""
 
-    def __init__(self, run_dir, wait_s: float | None = None, log=None):
+    def __init__(self, run_dir, wait_s: float | None = None, log=None, *, defer: bool = False):
         self.dir = gate_dir(run_dir)
         self.wait_s = float(os.environ.get("NAMGPU_CARD_WAIT_S", "600")) if wait_s is None else float(wait_s)
         self.log = log or (lambda m: print(m, flush=True))
@@ -176,6 +232,13 @@ class Forecast:
         self.releases = 0
         self._state_fd = None
         self._ended = False
+        self._defer = None
+        if defer and fcntl is not None:
+            # A state line of "ended" precedes the final history drain. Hold until exec/exit
+            # instead. Python opens the file close-on-exec and the follower cannot inherit it.
+            self._defer = (self.dir / DEFER).open("wb")
+            fcntl.flock(self._defer.fileno(), fcntl.LOCK_EX)
+            self.log("card: GRIB2 will run one hour at a time after the forecast releases its card")
 
     def _state(self, state: str) -> None:
         """Rewrite the state line (one pwrite; never raises: the follower then waits its old fixed time)."""
@@ -188,6 +251,12 @@ class Forecast:
             os.pwrite(self._state_fd, line.encode(), 0)
         except OSError:
             pass
+
+    def turns(self, on: bool) -> None:
+        """on: the follower's pieces of card work come one after the other from now on (short_of_room);
+        off: up to its number of writers side by side."""
+        if self.dir.is_dir():
+            (self.dir / ONE).touch() if on else (self.dir / ONE).unlink(missing_ok=True)
 
     def running(self) -> None:
         """The forecast is on the card (devmem.card_gate, when the gate is registered)."""
@@ -209,7 +278,7 @@ class Forecast:
     def claim(self, nbytes: int = 0) -> bool:
         """Take the card from the follower: True once every follower hold has ended (ask the driver again), False
         when the card already was the forecast's, there is no gate, or the wait ran out (the refusal stands)."""
-        if fcntl is None or self._fds is not None or not (self.dir / "hold").is_file():
+        if self._defer is not None or fcntl is None or self._fds is not None or not (self.dir / "hold").is_file():
             return False
         t0 = time.monotonic()
         fds = []

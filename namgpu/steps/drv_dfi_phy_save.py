@@ -1,5 +1,8 @@
 """drv-dfi-phy-save: copy the physics restore state into the packed save arrays before the digital filter.
 
+The compact path saves the same fields directly in mapped host pages, using each field's actual depth.
+The packed layout and launch counts below describe the standard path.
+
 Fortran: nmm/module_DIGITAL_FILTER_NMM.F90:741-824, DIGITAL_FILTER_PHY_SAVE_NMM (NAM nam.v4.2.11,
 83df4e13c1). Called by module_DOMAIN_GRID_COMP.F90 at the start of the backward TDFI (line 5240)
 and at the half-filter time (line 5176 for filter_method 1). The Fortran save runs over
@@ -103,6 +106,12 @@ def run(ctx):
     g = ctx.grid
     im, jm, lm = int(g.im), int(g.jm), int(g.lm)
     n2, n3 = _split(st, names)
+
+    rec = ctx.tables.get("dfi_phy_init", {})
+    if "snapshot" in rec:
+        from namgpu.steps.drv_dfi_phy_restore import copy_snapshot
+        copy_snapshot(ctx, rec["snapshot"], n2 + n3, save=True)
+        return
 
     save2 = save3 = None
     if n2:

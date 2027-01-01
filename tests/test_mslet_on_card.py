@@ -76,3 +76,17 @@ def test_map_2d_on_the_card_equals_the_map_lane(tmp_path):
     with netCDF4.Dataset(p) as nc:
         ref = memslp.from_history(nc, xp=cp)
     assert np.array_equal(cp.asnumpy(f["MSLET"][0]), ref)
+    # The compact writer uses the pressure in the shared top-down buffer directly.
+    # The theta and vapour fields each overwrite it before the membrane calculation.
+    shared = cp.empty((L, J, I), dtype=cp.float32)
+
+    def streamed(src):
+        def fill():
+            shared[:] = src
+            return shared
+        return H.StreamField(src.shape, fill)
+
+    for name in ("T", "QVAPOR", "PRES"):
+        out[name] = (streamed(out[name][0]), None)
+    compact = H.map_2d(out, compact=True)
+    assert np.array_equal(cp.asnumpy(compact["MSLET"][0]), ref)

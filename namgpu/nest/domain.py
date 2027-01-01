@@ -476,7 +476,9 @@ def memory_path(index: str | None = None) -> dict:
 # arrays are as large as one tile of columns (NAMGPU_SUITE_TILE; the forecast is the same word for word), so a card with
 # less room gets smaller tiles. The numbers are the suite's own (its row's "pool"): GiB, and KB per column beyond the NAM's
 # state and per column of a tile, fitted to MEASURED_SUITE_POOL_GIB (tests/test_suite_memory.py).
-SUITE_TILES = (100000, 64000, 48000, 32000, 24000, 16000, 12000, 8000, 6000, 4000)
+# A 343 x 400 domain in one tile of 137,200 columns takes 3 to 6 % less time than in two, and with hrrr_next no more memory
+# (RTX 5090, 31 Dec 2026).
+SUITE_TILES = (150000, 100000, 64000, 48000, 32000, 24000, 16000, 12000, 8000, 6000, 4000)
 TILE_ENV = "NAMGPU_SUITE_TILE"
 
 
@@ -509,8 +511,9 @@ def pick_words(pick: dict) -> str:
 
 
 def vram_estimate(g: dict, rows: int, cards: int = 1, index: str | None = None, path: str | None = "auto",
-                  tile: int | None = None) -> dict:
+                  tile: int | None = None, *, threads: int | None = None) -> dict:
     """VRAM estimate for one card of the run. tile: the columns of one tile of a suite with ArWen's columns.
+    threads: an explicit SM thread count for an offline estimate. Otherwise query this card.
     path: "fit" or "full"; "auto" = the path the forecast takes on this card (memory_path); None = unknown: then the larger (full) row is used for the fit check and no pool cap is set,
     because a cap from the wrong path's model either kills the run (too small) or protects no co-tenant."""
     mp = memory_path(index) if path == "auto" else {"path": path}
@@ -520,9 +523,13 @@ def vram_estimate(g: dict, rows: int, cards: int = 1, index: str | None = None, 
     rrtm = rows * g["im"] * row["rrtm_mb_per_row_col"] * 1e6 / 2**30
     if tile:                                       # its own radiation and work arrays in place of the NAM's
         su, n = column_suite(), -(-cols // -(-cols // tile))
+        batch = su.get("batch_columns", n)         # the radiation's own batch: a larger tile adds past_batch_kb a column
         rrtm = (su["fixed_gib"] - row["fixed_pool_gib"]
-                + (cols * su["per_column_kb"] + n * su["per_tile_column_kb"]) * 1024 / 2**30)
-    lmem = VRAM["lmem_bytes_per_thread"] * sm_threads(index) / 2**30
+                + (cols * su["per_column_kb"] + min(n, batch) * su["per_tile_column_kb"]
+                   + (n - min(n, batch)) * su.get("past_batch_kb", 0.0)) * 1024 / 2**30)
+        if "work_most_gib" in su:                  # the block the schemes borrow: the microphysics' share grows with the storms
+            rrtm += max(su["work_least_gib"], min(n * su["work_column_kb"] / 2**20, su["work_most_gib"]))
+    lmem = VRAM["lmem_bytes_per_thread"] * (sm_threads(index) if threads is None else threads) / 2**30
     pool = state + row["fixed_pool_gib"] + rrtm + row["pool_headroom_gib"]
     # the estimate of the peak: the pool at its working size (the headroom above it is the cap's, and the door's
     # margin_gib covers it), the local-memory reservation and the context

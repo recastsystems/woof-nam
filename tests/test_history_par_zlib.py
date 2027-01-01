@@ -173,3 +173,67 @@ def test_catalog_frame_stays_uncompressed(tmp_path, monkeypatch):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+@pytest.mark.parametrize("parallel", [True, False])
+def test_compact_writes_same_words_from_one_shared_device_buffer(tmp_path, monkeypatch, parallel):
+    """Model levels arrive top down. Soil is already in order. Every fill overwrites the last array."""
+    from types import SimpleNamespace
+
+    src = _payload()
+    dst = _write(tmp_path, src, "normal.nc", parallel, monkeypatch)
+    used, copies, fills = [], [], []
+
+    class Device(np.ndarray):
+        def get(self, *, stream=None, out=None, blocking=True):
+            assert blocking
+            copies.append(self.size)
+            if out is None:
+                return np.array(self)
+            assert stream is queue
+            out[...] = self
+            return out
+
+    def pinned(key, shape):
+        used.append((key, shape))
+        return np.empty(shape, np.float32)
+
+    def contiguous(a, dtype):
+        return np.ascontiguousarray(a, dtype=dtype).view(Device)
+
+    def compute(field):
+        if not hasattr(field, "values"):
+            return field
+        fills.append(field.name)
+        view = buf[:field.values.size].reshape(field.shape)
+        view[...] = field.values
+        return view
+
+    buf = np.empty(max(a.size for _, a, _ in src["fields"]), np.float32).view(Device)
+    queue = object()
+    monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(ndarray=Device, float32=np.float32,
+                                                           ascontiguousarray=contiguous))
+    monkeypatch.setitem(sys.modules, "namgpu.io.io_history_fields", SimpleNamespace(device_array=compute))
+    monkeypatch.setattr(history, "_zlib_threads", lambda: 1)
+    monkeypatch.setattr(history, "_pinned", pinned)
+    fields = []
+    for name, a, dims in src["fields"]:
+        values = a[::-1] if dims[0] in history.LEVEL_DIMS else a
+        fields.append((name, SimpleNamespace(name=name, shape=a.shape, ndim=a.ndim, values=values), dims))
+    compact = dict(src, fields=fields, device_stream=queue)
+    out = _write(tmp_path, compact, "compact.nc", parallel, monkeypatch)
+    _same_file(dst, out)
+    assert fills == [name for name, _, _ in fields]
+    if parallel and history._h5_lib() is not None:
+        assert used == [("compact:chunks", (2, 4 * 40 * 50))]
+        assert max(copies) == 4 * 40 * 50
+        h5py = pytest.importorskip("h5py")
+        with h5py.File(dst, "r") as x, h5py.File(out, "r") as y:
+            for name, arr, _ in src["fields"]:
+                ix, iy = x[name].id, y[name].id
+                chunks = history.chunk_shape(arr.shape)
+                for z in range(0, arr.shape[0] if arr.ndim == 3 else 1, chunks[1]):
+                    off = (0, z, 0, 0) if arr.ndim == 3 else (0, 0, 0)
+                    assert ix.read_direct_chunk(off) == iy.read_direct_chunk(off)
+    else:
+        assert not used

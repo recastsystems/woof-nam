@@ -204,14 +204,22 @@ def default_dem(ctx):
     tiles = src
     cache = tiles.parent / "gwd_dem_30s.npy"
     if cache.is_file():
-        host = np.load(cache)
+        host = np.load(cache, mmap_mode="r")
     else:
-        host = dem_from_wps_tiles(tiles)
+        from namgpu import cores
+        host = dem_from_wps_tiles(tiles, workers=min(32, cores.usable()))
         try:
             np.save(cache, host)
         except OSError:
             pass
     print(f"{UNIT}: 30-arcsec terrain from {tiles} (GMTED2010)", flush=True)
+    # Avoid pinning a second, full-size copy of the global terrain.
+    from namgpu.state import compact_on
+    if compact_on():
+        dem = cp.empty(host.shape, dtype=host.dtype)
+        cp.cuda.runtime.memcpy(dem.data.ptr, host.ctypes.data, host.nbytes,
+                               cp.cuda.runtime.memcpyHostToDevice)
+        return dem
     return cp.asarray(host)
 
 

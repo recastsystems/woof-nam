@@ -220,6 +220,8 @@ def run(ctx, ops: Ops | None = None) -> dict:
 #    before; nothing after filter_end reads it).
 #  - Fit path: the sums wait in pinned host memory while the radiation call runs inside the forward leg
 #    (Driver.step, FILTER_SPILL_UNITS), the filter-phase high-water mark.
+#  - Compact path: the 2-D and 3-D sums stay mapped for both legs. Physics
+#    snapshots have the actual depth of each field, with no device staging.
 # Every move is a byte copy on ctx.stream, so the filter result is unchanged.
 FILTER_TABLES = ("DFI", "dfi_phy_init", "dfi_phy_save", "dfi_phy_restore", "dfi_refl_curefl", "dfi_phy_host",
                  "dfi_spilled")
@@ -305,7 +307,9 @@ def spill_sums(ctx) -> int:
     dfi = ctx.tables.get("DFI")
     if not isinstance(dfi, dict) or "dfi_spilled" in ctx.tables:
         return 0
-    dev = {t: dfi[t] for t, _f in _SUMS if hasattr(dfi.get(t), "device") and int(dfi[t].nbytes) > 0}
+    from namgpu import mapped
+    dev = {t: dfi[t] for t, _f in _SUMS if hasattr(dfi.get(t), "device")
+           and int(dfi[t].nbytes) > 0 and not mapped.is_mapped(dfi[t])}
     if not dev:
         return 0
     host = _down(ctx, {"sums:" + t: a for t, a in dev.items()})
@@ -337,18 +341,22 @@ def unspill_sums(ctx) -> int:
 
 def release(ctx) -> int:
     """Drop everything the filter owns once filter_end has run. Returns the device bytes released."""
+    # Mapped buffers own their pinned pages. Wait before dropping either
+    # name of a sum or the physics snapshot (once per run).
+    s, _scope = _stream(ctx)
+    s.synchronize()
     n = 0
+    from namgpu import mapped
     for k in FILTER_TABLES:
         v = ctx.tables.pop(k, None)
         vals = v.values() if isinstance(v, dict) else (v if isinstance(v, (tuple, list)) else (v,))
-        n += sum(int(x.nbytes) for x in vals if hasattr(x, "device") and hasattr(x, "nbytes"))
+        n += sum(int(x.nbytes) for x in vals if hasattr(x, "device") and hasattr(x, "nbytes")
+                 and not mapped.is_mapped(x))
     for k in PHY_SAVE_NAMES:
         a = ctx.st.fields.pop(k, None)
         if a is not None:
             n += int(a.nbytes)
     ctx.filt = None
-    s, _scope = _stream(ctx)
-    s.synchronize()          # copies from the pinned buffers below are done before they are freed (once per run)
     _HOST.clear()
     try:
         import cupy as cp  # noqa: PLC0415

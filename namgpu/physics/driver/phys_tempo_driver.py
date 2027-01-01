@@ -101,6 +101,10 @@ def _device_tables(host, receipt, base):
 
 
 def _setup(ctx):
+    from namgpu import config as _config
+    if _config.suite_parts(ctx.cfg.raw).get("wet_hail"):
+        raise RuntimeError("phys-tempo-driver: wet_hail: true needs hail number and volume, which this driver does not "
+                           "carry; a suite with TEMPO (woof-nam suites) has them")
     import cupy as cp
     t = ctx.tables.get("tempo")
     if t is not None and "tv" in t:

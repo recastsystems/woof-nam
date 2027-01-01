@@ -29,6 +29,39 @@ except cp.cuda.memory.OutOfMemoryError:
 """
 
 
+class _Pool:
+    """CuPy's pool as far as a limit goes."""
+
+    def __init__(self, held, limit):
+        self.held, self.limit = held, limit
+
+    def total_bytes(self):
+        return self.held
+
+    def get_limit(self):
+        return self.limit
+
+    def set_limit(self, size):
+        self.limit = size
+
+
+@pytest.mark.parametrize("cap,lifted,ceiling,inside,after", [
+    ("all", True, 4000 << 20, 4000 << 20, 2100 << 20), ("all", False, 0, 0, 2100 << 20),
+    ("all", True, 2050 << 20, 2050 << 20, 2050 << 20), ("init", True, 4000 << 20, 1990 << 20, 1990 << 20),
+    ("0", True, 0, 1990 << 20, 1990 << 20)])
+def test_a_package_that_asks_the_pool_itself_has_the_whole_ceiling(monkeypatch, cap, lifted, ceiling, inside, after):
+    from namgpu import devmem
+    p = _Pool(1968 << 20, 1990 << 20)
+    monkeypatch.setattr(devmem, "_STATE", {"pool": p, "cap": cap, "lifted": lifted, "ceiling": ceiling})
+    with devmem.to_the_ceiling():
+        assert p.limit == inside
+        p.held = 2100 << 20 if after != 2050 << 20 else 2050 << 20
+    assert p.limit == after
+    monkeypatch.setattr(devmem, "_STATE", {})              # no pool yet: nothing to do
+    with devmem.to_the_ceiling():
+        pass
+
+
 def test_init_ceiling_then_forecast_cap():
     cp = pytest.importorskip("cupy")
     try:

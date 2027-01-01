@@ -4,10 +4,9 @@ renderer (rw_wrfbatch via gpuwm.rustwx) can draw it.
 Route: gpuwm's Rust NetCDF writer (``~/.gpuwm/bridges/libnetcdf_writer.so``) once unit
 io-history-rust binds it; until then netCDF4 (host write).
 
-Split for the step path: ``prepare_history`` does the only device->host copy (one per field, once
-per output hour, ordered after ctx.stream) and builds the attributes; ``write_payload`` does the
-NetCDF encode and file write and touches no device memory, so io-history runs it on a background
-worker while the stepping continues.  ``write_history`` is the synchronous form (checks, tools).
+The usual step path queues copies with ``stage_history`` on ctx.stream. A background worker
+runs ``write_payload`` on the host copies. The compact path calls it on the forecast thread
+and fills pinned buffers a chunk at a time. ``write_history`` is the synchronous form for tools.
 
 Fields written (names as WRF where WRF has them, values from NMMB state):
   XLAT, XLONG (H points, degrees), HGT (FIS/g), PSFC (PINT bottom), T2 (2 m temperature from the TSHLTR
@@ -139,8 +138,6 @@ def _pinned(key: str, shape: tuple) -> np.ndarray:
 def stage_history(ctx, fields: dict, start: datetime) -> dict:
     """Queue the device->host copies on ctx.stream (no host sync). Returns the staged payload."""
     import cupy as cp  # noqa: PLC0415
-    g, cfg = ctx.grid, ctx.cfg
-    jm, im = int(g.jm), int(g.im)
     stream = ctx.stream if ctx.stream is not None else cp.cuda.get_current_stream()
     keep, staged = [], []
     from .io_history_fields import device_array  # noqa: PLC0415
@@ -158,18 +155,24 @@ def stage_history(ctx, fields: dict, start: datetime) -> dict:
             else:
                 dst = np.asarray(arr, dtype=np.float32)
             staged.append((name, dst, tuple(dims)))
-        geo = ctx.tables.get("history_geo")
-        if geo is None:
-            xlat = np.degrees(_host(g.glat_h)).astype(np.float32)
-            xlon = np.degrees(_host(g.glon_h)).astype(np.float32)
-            cen = (jm // 2, im // 2)       # static: host values computed once per run (first history)
-            geo = ctx.tables["history_geo"] = (xlat, xlon, float(np.degrees(g.glat_h[cen])),
-                                               float(np.degrees(g.glon_h[cen])))
+        meta = _metadata(ctx, start)
         ev = cp.cuda.Event(block=True, disable_timing=True)
         ev.record(stream)
+    return {"event": ev, "keep": keep, "staged": staged, **meta}
+
+
+def _metadata(ctx, start):
+    g, cfg = ctx.grid, ctx.cfg
+    jm, im = int(g.jm), int(g.im)
+    geo = ctx.tables.get("history_geo")
+    if geo is None:
+        xlat = np.degrees(_host(g.glat_h)).astype(np.float32)
+        xlon = np.degrees(_host(g.glon_h)).astype(np.float32)
+        cen = (jm // 2, im // 2)       # static: host values computed once per run (first history)
+        geo = ctx.tables["history_geo"] = (xlat, xlon, float(np.degrees(g.glat_h[cen])),
+                                           float(np.degrees(g.glon_h[cen])))
     xlat, xlon, cen_lat, cen_lon = geo
     return {
-        "event": ev, "keep": keep, "staged": staged,
         "valid": start + timedelta(seconds=ctx.ntimestep * cfg.dt),
         "start": start, "xlat": xlat, "xlon": xlon,
         "xtime_min": float(ctx.ntimestep * cfg.dt) / 60.0,
@@ -181,6 +184,18 @@ def stage_history(ctx, fields: dict, start: datetime) -> dict:
         **({"handoff": ho} if (ho := _handoff(ctx)) is not None else {}),
         **({"follow": fo} if (fo := _follow(ctx)) is not None else {}),
     }
+
+
+def write_compact(path, ctx, fields, start, zlib=True):
+    """Consume each history field before returning to the step loop. Keep the ordinary file
+    layout and encoder but neither a pinned copy of every field nor a second frame in shared RAM."""
+    import cupy as cp  # noqa: PLC0415
+    stream = ctx.stream if ctx.stream is not None else cp.cuda.get_current_stream()
+    with stream:
+        payload = _metadata(ctx, start)
+        payload.update(fields=[(k, a, tuple(dims)) for k, (a, dims) in fields.items()],
+                       device_stream=stream, zlib=zlib)
+        return write_payload(path, payload)
 
 
 def finish_payload(staged: dict) -> dict:
@@ -260,7 +275,7 @@ def write_from_shm(path: str, shm_name: str, meta: dict) -> str:
 
 
 def write_payload(path: Path, payload: dict) -> Path:
-    """NetCDF encode and write.  Host data only; safe on a worker thread.
+    """NetCDF encode and write. Staged payloads are host-only. Compact payloads run on the forecast thread.
 
     The file is written under a dot name beside `path` (.<name>.part) and renamed into place whole, so a reader that
     sees `path` sees a finished file. Breakage it prevents: a products or maps follower could not tell a history
@@ -363,6 +378,47 @@ def _zlib_threads() -> int:
     return max(1, min(24, cores.usable() // max(1, io_history.writers())))
 
 
+def _compressed_chunks(ex, variables, stream, slots):
+    """Compress in parallel, write in the original chunk order. Compact output holds a ring of
+    pinned chunks. Each slot is reused only after the corresponding encoder has returned. A
+    StreamField lives in the single H_STREAM buffer and is read in full before computing the next."""
+    from collections import deque  # noqa: PLC0415
+    if stream is not None:
+        import cupy as cp  # noqa: PLC0415
+        from .io_history_fields import device_array  # noqa: PLC0415
+        words = max(int(np.prod(chunk_shape(a.shape))) for _, a, _ in variables)
+        ring = _pinned("compact:chunks", (slots, words))
+
+    def ready():
+        key, off, job = pending.popleft()
+        return key, off, job.result()
+
+    pending = deque()
+    seq = 0
+    for name, field, dims in variables:
+        arr = field if stream is None else device_array(field)
+        reverse = stream is not None and arr.ndim == 3 and dims[0] in LEVEL_DIMS
+        n = int(arr.shape[0]) if arr.ndim == 3 else 1
+        step = chunk_shape(arr.shape)[1] if arr.ndim == 3 else 1
+        for z in range(0, n, step):
+            # The ordinary writer can still queue the whole staged frame for parallel compression.
+            if stream is not None and len(pending) == slots:
+                yield ready()
+            off = (0, z, 0, 0) if arr.ndim == 3 else (0,) * (1 + arr.ndim)
+            k = n - z - step if reverse else z
+            chunk = arr[k:k + step] if arr.ndim == 3 else arr
+            if stream is not None and isinstance(chunk, cp.ndarray):
+                dst = ring[seq % slots, :chunk.size].reshape(chunk.shape)
+                cp.ascontiguousarray(chunk, dtype=cp.float32).get(stream=stream, out=dst, blocking=True)
+                chunk = dst
+            if reverse:
+                chunk = chunk[::-1]
+            pending.append((name, off, ex.submit(_shuffle4_zlib, chunk, 1)))
+            seq += 1
+    while pending:
+        yield ready()
+
+
 def _write_payload_h5par(path: Path, payload: dict) -> bool:
     """Write the frame as _write_payload's netCDF4 path does, with the chunks compressed in parallel. True when
     written; False (nothing written that the netCDF4 path will not replace) when it cannot."""
@@ -398,14 +454,6 @@ def _write_payload_h5par(path: Path, payload: dict) -> bool:
                               chunksizes=chunk_shape(arr.shape))
         _global_attrs(nc, payload)
 
-    tasks = []
-    for name, arr, _dims in variables:
-        cs = chunk_shape(arr.shape)
-        if arr.ndim == 3:
-            tasks += [(name, (0, z0, 0, 0), arr[z0:z0 + cs[1]]) for z0 in range(0, int(arr.shape[0]), cs[1])]
-        else:
-            tasks.append((name, (0,) * (1 + arr.ndim), arr))
-
     u64 = ctypes.c_uint64
     fid = h5.H5Fopen(str(path).encode(), 1, 0)          # H5F_ACC_RDWR, H5P_DEFAULT
     if fid < 0:
@@ -419,8 +467,10 @@ def _write_payload_h5par(path: Path, payload: dict) -> bool:
             dsets[name] = did
             if h5.H5Dset_extent(did, (u64 * (1 + arr.ndim))(1, *(int(s) for s in arr.shape))) < 0:
                 return False
-        with ThreadPoolExecutor(max_workers=_zlib_threads()) as ex:
-            for name, off, buf in ex.map(lambda t: (t[0], t[1], _shuffle4_zlib(t[2], 1)), tasks):
+        stream = payload.get("device_stream")
+        threads = _zlib_threads()
+        with ThreadPoolExecutor(max_workers=threads) as ex:
+            for name, off, buf in _compressed_chunks(ex, variables, stream, 2 * threads):
                 if h5.H5Dwrite_chunk(dsets[name], 0, 0, (u64 * len(off))(*off), len(buf), buf) < 0:
                     return False
     finally:
@@ -493,6 +543,13 @@ def _write_payload(path: Path, payload: dict) -> Path:
             # lossless: zlib level 1 with byte shuffle (2.6x on a full 12 km hour; levels 4-9 and zstd/blosc
             # measured no better than 3 % smaller, README "Output size")
             v = nc.createVariable(name, "f4", ("Time",) + dims, **pack)
+            if payload.get("device_stream") is not None:
+                # Raw catalog output and the serial encoder use one field at a time.
+                from .io_history_fields import device_array  # noqa: PLC0415
+                arr = _host(device_array(arr))
+                if arr.ndim == 3 and dims[0] in LEVEL_DIMS:
+                    arr = arr[::-1]
+                arr = np.ascontiguousarray(arr, dtype=np.float32)
             v[0] = arr
         _global_attrs(nc, payload)
     return path

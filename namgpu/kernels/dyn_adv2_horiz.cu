@@ -123,3 +123,107 @@ extern "C" __global__ void adv2_h_flux_std(
     const float den = dsg2[l0] * pdop[IDX2(i0, j0, IM)] + pdsg1[l0];
     tcs[c4] = flux / den + tcs[c4];
 }
+#ifdef NAMGPU_FAST_KERNELS
+// Every species of the group in one launch: the mass fluxes of a cell are read once for all of them, and the Adams-Bashforth
+// position of a block and its rim stands in shared memory in place of the SS1 array. sp is read only here; the wrapper sets
+// it to s1 after the launch (item [1] does both at once, species by species).
+extern "C" __global__ void adv2_h_fused_all(
+    const int IM, const int JM, const int LM,
+    const int ibeg, const int iend, const int jbeg, const int jend,
+    const int idtadt, const int kss0, const int kse0,
+    const float* __restrict__ s1,      // TRACERS_SQRT [NTR,LM,JM,IM] in
+    const float* __restrict__ sp,      // TRACERS_PREV [NTR,LM,JM,IM] in
+    const float* __restrict__ pfx,     // PFX  [LM,JM,IM] in
+    const float* __restrict__ pfy,     // PFY  [LM,JM,IM] in
+    const float* __restrict__ pfne,    // PFNE [LM,JM,IM] in
+    const float* __restrict__ pfnw,    // PFNW [LM,JM,IM] in
+    const float* __restrict__ fah,     // FAH  [JM] in
+    const float* __restrict__ dsg2,    // DSG2 [LM] in
+    const float* __restrict__ pdsg1,   // PDSG1[LM] in
+    const float* __restrict__ pdop,    // PDOP [JM,IM] in
+    float* __restrict__ tcs)           // TRACERS_TEND [NTR,LM,JM,IM] inout
+{
+    __shared__ float s_ss1[10][34];
+
+    const int tx = threadIdx.x;        // 0..31
+    const int ty = threadIdx.y;        // 0..7
+    const int i0 = blockIdx.x * 32 + tx;
+    const int j0 = blockIdx.y * 8 + ty;
+    const int l0 = blockIdx.z;
+    if (l0 >= LM) return;
+
+    const int bi0 = blockIdx.x * 32 - 1;
+    const int bj0 = blockIdx.y * 8 - 1;
+    const size_t plane = (size_t)JM * (size_t)IM;
+    const size_t tr_stride = (size_t)LM * plane;
+    const size_t lo = (size_t)l0 * plane;
+
+    const bool active = (i0 >= ibeg && i0 <= iend && j0 >= jbeg && j0 <= jend && i0 < IM && j0 < JM);
+
+    // the same for every species
+    float pfx_ij = 0.0f, pfx_i1j = 0.0f, pfy_ij = 0.0f, pfy_ij1 = 0.0f;
+    float pfne_ij = 0.0f, pfne_i1j1 = 0.0f, pfnw_ij1 = 0.0f, pfnw_i1j = 0.0f;
+    float fahp = 0.0f, den = 1.0f;
+    if (active) {
+        const float* pfxl  = pfx  + lo;
+        const float* pfyl  = pfy  + lo;
+        const float* pfnel = pfne + lo;
+        const float* pfnwl = pfnw + lo;
+        const int i1 = i0 + 1;
+        const int j1 = j0 + 1;
+        pfx_ij    = pfxl[IDX2(i0, j0, IM)];
+        pfx_i1j   = pfxl[IDX2(i1, j0, IM)];
+        pfy_ij    = pfyl[IDX2(i0, j0, IM)];
+        pfy_ij1   = pfyl[IDX2(i0, j1, IM)];
+        pfne_ij   = pfnel[IDX2(i0, j0, IM)];
+        pfne_i1j1 = pfnel[IDX2(i1, j1, IM)];
+        pfnw_ij1  = pfnwl[IDX2(i0, j1, IM)];
+        pfnw_i1j  = pfnwl[IDX2(i1, j0, IM)];
+        fahp      = fah[j0] * (float)idtadt;
+        den       = dsg2[l0] * pdop[IDX2(i0, j0, IM)] + pdsg1[l0];
+    }
+
+    const int tid = ty * 32 + tx;
+    for (int n0 = kss0; n0 <= kse0; ++n0) {
+        const size_t base = (size_t)n0 * tr_stride + lo;
+        const float* s1l = s1 + base;
+        const float* spl = sp + base;
+
+        // item [1] for the block and one cell around it: each thread takes one or two of the 340
+        for (int idx = tid; idx < 340; idx += 256) {
+            const int sy = idx / 34;
+            const int sx = idx - sy * 34;
+            const int gi = bi0 + sx;
+            const int gj = bj0 + sy;
+            float v = 0.0f;
+            if (gi >= 0 && gi < IM && gj >= 0 && gj < JM) {
+                const size_t off2 = (size_t)gj * IM + gi;
+                v = s1l[off2] * ADV2_CFC + spl[off2] * ADV2_BFC;
+            }
+            s_ss1[sy][sx] = v;
+        }
+        __syncthreads();
+
+        if (active) {
+            const int sx = tx + 1;
+            const int sy = ty + 1;
+            const float c_00 = s_ss1[sy][sx];
+            const float ssx_ij    = (c_00             - s_ss1[sy][sx - 1])     * pfx_ij;
+            const float ssx_i1j   = (s_ss1[sy][sx + 1] - c_00)                 * pfx_i1j;
+            const float ssy_ij    = (c_00             - s_ss1[sy - 1][sx])     * pfy_ij;
+            const float ssy_ij1   = (s_ss1[sy + 1][sx] - c_00)                 * pfy_ij1;
+            const float ssne_i1j1 = (s_ss1[sy + 1][sx + 1] - c_00)             * pfne_i1j1;
+            const float ssne_ij   = (c_00             - s_ss1[sy - 1][sx - 1]) * pfne_ij;
+            const float ssnw_ij1  = (s_ss1[sy + 1][sx - 1] - c_00)             * pfnw_ij1;
+            const float ssnw_i1j  = (c_00             - s_ss1[sy - 1][sx + 1]) * pfnw_i1j;
+
+            const float sum_x = ((ssx_ij + ssx_i1j) + ssy_ij) + ssy_ij1;
+            const float sum_n = ((ssne_i1j1 + ssne_ij) + ssnw_ij1) + ssnw_i1j;
+            const float flux  = (sum_x + sum_n * 0.25f) * fahp;
+            const size_t c4 = base + IDX2(i0, j0, IM);
+            tcs[c4] = flux / den + tcs[c4];
+        }
+        __syncthreads();
+    }
+}
+#endif  // NAMGPU_FAST_KERNELS

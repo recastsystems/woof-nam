@@ -64,6 +64,19 @@ def run(ctx, kss=None, kse=None):
     # host-side record of the range TRACERS_SQRT was written for (no device sync): the consumer
     # dyn-adv2-vert refuses to run on another range.
     ctx.tables["ADV2_SQRT_RANGE"] = (int(kss), int(kse))
+    if kernels.fast_kernels() and kernels.LAUNCH_HOOK is None:      # the same words, neighbours in memory side by side
+        nspec, iq2 = int(kse) - int(kss) + 1, int(indx["INDX_Q2"])
+        has_q2 = int(kss) <= iq2 <= int(kse)
+        with ctx.stream if ctx.stream is not None else contextlib.nullcontext():
+            if nspec > has_q2:
+                kernels.get(UNIT, "adv2_q2_mid_nonq2_fast")(
+                    kernels.grid_2d(im, jm, lm * nspec), kernels.BLOCK_2D,
+                    (np.int32(im), np.int32(jm), np.int32(lm), np.int32(kss), np.int32(kse), np.int32(iq2), tracers, s1))
+            kernels.get(UNIT, "adv2_q2_mid_q2_pdop_fast")(
+                kernels.grid_cols(im, jm), kernels.BLOCK_COL,
+                (np.int32(im), np.int32(jm), np.int32(lm), np.int32(has_q2), np.int32(iq2), epsq2, tracers, s1, st.PD,
+                 st.PDO, pdop))
+        return
     kern = kernels.get(UNIT, KERNEL)
     grid = kernels.grid_cols(im, jm)
     block = kernels.BLOCK_COL

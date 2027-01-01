@@ -204,3 +204,30 @@ if __name__ == "__main__":
               test_kernel_source_on_cpu):
         t()
         print("ok", t.__name__)
+
+
+def test_compact_components_use_one_shared_level_cube(monkeypatch):
+    from namgpu import kernels
+    g = _bgrid(im=37, jm=19)
+    rng = np.random.default_rng(11)
+    u, v = rng.normal(0, 20, (2, g.lm, g.jm, g.im)).astype(np.float32)
+    buf = np.empty((g.lm + 1, g.jm, g.im), np.float32)
+    vec = iwr.host_vectors(g)
+
+    def add(name, shape):
+        assert name == "H_STREAM" and shape == buf.shape
+        return buf
+
+    def rotate(grid, block, args):
+        lm, im, jm, *coeff, uk, vk, east, north = args
+        assert (lm, im, jm) == (1, g.im, g.jm)
+        assert grid == kernels.grid_2d(g.im, g.jm, 1)
+        east[:], north[:] = iwr.to_earth_h(uk, vk, *coeff)
+
+    ctx = SimpleNamespace(st=SimpleNamespace(U=u, V=v, add=add), grid=g, stream=None)
+    monkeypatch.setattr(iwr, "h_coefficients", lambda ctx: vec)
+    monkeypatch.setattr(kernels, "get", lambda unit, name: rotate)
+    for east, expected in zip((True, False), iwr.to_earth_h(u, v, *vec)):
+        actual = iwr.component(ctx, east)
+        assert np.shares_memory(actual, buf)
+        assert np.array_equal(actual, expected.astype(np.float32))

@@ -65,27 +65,26 @@ def test_a_set_without_the_state_says_what_starts_anew():
 
 def test_a_resumed_run_takes_the_switches_of_the_set(tmp_path, monkeypatch):
     monkeypatch.setenv("NAMGPU_PHYSICS_SUITE", "hrrrv5")
-    monkeypatch.setenv("NAMGPU_CONFIG_SET", "gwdflg=false,minutes_history=30")
+    monkeypatch.setenv("NAMGPU_CONFIG_SET", "wet_hail=true,wet_hail_refl_blend=0.5")
     meta = {"physics": restart.physics_record(_cfg(tmp_path))}
-    assert meta["physics"] == {"suite": "hrrrv5", "switches": {"NAMGPU_PHYSICS_SUITE": "hrrrv5",
-                                                               "NAMGPU_CONFIG_SET": "gwdflg=false,minutes_history=30"}}
+    assert meta["physics"]["suite"] == "hrrrv5" and meta["physics"]["settings"]["wet_hail"] is True
     monkeypatch.setenv("NAMGPU_PHYSICS_SUITE", "")
     monkeypatch.setenv("NAMGPU_CONFIG_SET", "")
     said = restart.take_switches(meta)
-    assert os.environ["NAMGPU_PHYSICS_SUITE"] == "hrrrv5" and "gwdflg=false" in said and "hrrrv5" in said
+    assert os.environ["NAMGPU_PHYSICS_SUITE"] == "hrrrv5" and "wet_hail=true" in said and "hrrrv5" in said
     assert restart.physics_record(_cfg(tmp_path)) == meta["physics"]
     assert restart.take_switches(meta) == ""                                       # nothing left to take
 
 
-def test_what_this_run_names_wins(tmp_path, monkeypatch):
+def test_what_this_run_names_wins_and_other_settings_are_refused(tmp_path, monkeypatch):
     monkeypatch.setenv("NAMGPU_PHYSICS_SUITE", "hrrrv5")
-    monkeypatch.setenv("NAMGPU_CONFIG_SET", "gwdflg=false,minutes_history=30")
+    monkeypatch.setenv("NAMGPU_CONFIG_SET", "wet_hail=true,minutes_history=30")
     meta = {"physics": restart.physics_record(_cfg(tmp_path))}
-    monkeypatch.setenv("NAMGPU_CONFIG_SET", "gwdflg=true")
-    said = restart.take_switches(meta)
-    assert "minutes_history=30" in said and "gwdflg" not in said
+    monkeypatch.setenv("NAMGPU_CONFIG_SET", "wet_hail=false")
+    assert "minutes_history=30" in restart.take_switches(meta)
     cfg = _cfg(tmp_path)
-    assert cfg.raw["minutes_history"] == 30 and cfg.raw["gwdflg"] is True
+    assert cfg.raw["minutes_history"] == 30 and cfg.raw["wet_hail"] is False
+    assert "wet_hail: True in the set, False in this run" in restart.physics_refusal(meta, cfg)
     monkeypatch.setenv("NAMGPU_PHYSICS_SUITE", "")
     assert restart.take_switches(meta, asked=("NAMGPU_PHYSICS_SUITE",)) == ""     # the command line names it
 

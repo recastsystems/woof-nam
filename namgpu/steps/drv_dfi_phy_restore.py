@@ -1,5 +1,8 @@
 """drv-dfi-phy-restore: DIGITAL_FILTER_PHY_RESTORE_NMM, the physics-state restore after the digital filter.
 
+The compact path saves the same fields directly in mapped host pages, using each field's actual depth.
+The packed layout and launch counts below describe the standard path.
+
 Fortran: nmm/module_DIGITAL_FILTER_NMM.F90:829-921 (nam.v4.2.11, 83df4e13c1), called from the NMM DFI
 driver (RUN_DIGITAL_FILTER_NMM, module_NMM_GRID_COMP.F90) after the filtered dynamics are written back.
 Kernel: namgpu/kernels/drv_dfi_phy_restore.cu (dfi_phy_restore_2d, dfi_phy_restore_3d).
@@ -70,12 +73,37 @@ def _split(st, names):
     return n2, n3
 
 
-def run(ctx):
-    import cupy as cp
+def copy_snapshot(ctx, snapshot, names, *, save):
+    """Save or restore actual levels directly between state and pinned pages.
 
-    st = ctx.st
+    The existing 3-D copy kernel also copies a 2-D field as one plane.
+    Both ends may be mapped. Queue the copies on the solver stream.
+    """
+    from namgpu import mapped
     g = ctx.grid
     im, jm, lm = int(g.im), int(g.jm), int(g.lm)
+    copy = kernels.get("drv_dfi_dyn_average", "dfi_copy3d")
+    scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
+    with scope:
+        for name in names:
+            a = ctx.st.fields[name]
+            nl = int(a.shape[0]) if a.ndim == 3 else 1
+            if not (a.dtype == np.float32 and a.flags.c_contiguous and
+                    tuple(a.shape[-2:]) == (jm, im) and 1 <= nl <= lm):
+                raise ValueError(f"DFI snapshot needs a contiguous float32 field, got {name} {a.shape} {a.dtype}")
+            if save and name not in snapshot:
+                snapshot[name] = mapped.empty(a.shape)
+            buf = snapshot.get(name)
+            if buf is None or buf.shape != a.shape:
+                raise RuntimeError(f"DFI snapshot missing or wrong shape for {name}")
+            src, dst = (a, buf) if save else (buf, a)
+            copy(kernels.grid_2d(im, jm, nl), kernels.BLOCK_2D,
+                 (np.int32(im), np.int32(jm), np.int32(nl), src, dst))
+
+
+def run(ctx):
+    st = ctx.st
+    lm = int(ctx.grid.lm)
     restart = bool(getattr(ctx.cfg, "restart", False))
 
     names2, names3 = _split(st, restore_names(restart))
@@ -95,6 +123,20 @@ def run(ctx):
         if not 0 < ldim <= lm:
             raise RuntimeError(f"drv-dfi-phy-restore: {name} has LDIM {ldim}, must be in 1..{lm} (save slot stride)")
 
+    if rec is not None and "snapshot" in rec:
+        copy_snapshot(ctx, rec["snapshot"], names2 + names3, save=False)
+    else:
+        _restore_packed(ctx, names2, names3)
+    _finish(ctx, names2, names3)
+
+
+def _restore_packed(ctx, names2, names3):
+    import cupy as cp
+
+    st = ctx.st
+    g = ctx.grid
+    im, jm, lm = int(g.im), int(g.jm), int(g.lm)
+    n2, n3 = len(names2), len(names3)
     for key, count in ((SAVE2D, n2), (SAVE3D, n3)):
         if count and key not in st.fields:
             raise RuntimeError(f"drv-dfi-phy-restore: {key} missing; drv-dfi-phy-save must run first")
@@ -130,6 +172,12 @@ def run(ctx):
             kern3 = kernels.get(UNIT, "dfi_phy_restore_3d")
             kern3(kernels.grid_2d(im, jm, n3 * lm), kernels.BLOCK_2D,
                   (save3, ptr3, ldim3, np.int32(im), np.int32(jm), np.int32(lm), np.int32(n3)))
+
+
+def _finish(ctx, names2, names3):
+    st = ctx.st
+    scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
+    with scope:
         # Several cards: HALO_EXCH of the restored hold_2d / hold_3d fields (module_DIGITAL_FILTER_NMM.F90:882, 914).
         # One card: no-op.
         from namgpu.steps import drv_halo_exch as _hx

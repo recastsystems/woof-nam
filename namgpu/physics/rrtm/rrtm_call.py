@@ -84,9 +84,11 @@ NDAY_CHECK_KEY = "rrtm_call:nday_check"  # parent table: device count of host/de
 GEOM_KEY = "rrtm_call:geom"            # parent table prefix: uploaded batch geometry per (JM, ROWS, B)
 PLAN_KEY = "rrtm_call:plan"            # parent table: the last batch choice (printed when it changes)
 # Pool bytes the radiation call may grow this process to on the 32 GB fit path (CuPy pool, GiB): the fit path is
-# the one that fits a 32 GB card, and a 3-way shared 96 GB card gives each process the same ~30 GB. 24 GiB of
-# pool + the local-memory reservation (2.7 GiB at 12 km) + context stays under 28 GiB per process.
-FIT_POOL_GIB = 24.0
+# the one that fits a 32 GB card, and a 3-way shared 96 GB card gives each process the same ~30 GB. 22 GiB of
+# pool leaves the GRIB2 program its place beside the forecast: on an RTX 5090 (32,607 MiB) the 12 km run took at most
+# 24,316 MiB, the program 5,268 and its follower 500, 30,084 together; the hours after the first ran at the same speed
+# (6 h, 2026-12-31). With 24 GiB the forecast took 26,144 of them, and an 84 h run reached 32,094 on the card.
+FIT_POOL_GIB = 22.0
 # RRTM chain bytes per row-column for the first batch choice (nest/domain.VRAM_PATH rrtm_mb_per_row_col, the same
 # number; tests/test_fit_rrtm_batch.py keeps the two equal): fit 0.34 MB, full 0.59 MB. Later calls use the larger
 # of this and what the last call held.
@@ -228,7 +230,7 @@ def day_rows(ctx):
     with scope:
         glat = cp.asarray(st["GLAT"], dtype=cp.float32).reshape(-1)
         glon = cp.asarray(st["GLON"], dtype=cp.float32).reshape(-1)
-        s = dayparts.dayparts(glon, cp.sin(glat), cp.cos(glat), float(ctx.clock.solhr),
+        s = dayparts.dayparts(glon, *dayparts.lat_sines(glat), float(ctx.clock.solhr),
                               float(nrads) * float(ctx.cfg.dt) / 3600.0, nrads, st[dayparts.SOL_STATE], im)
         day = cp.empty(jm * im, dtype=cp.int32)
         kernels.get(_gsw.UNIT, "grrad_sw_daymask")(kernels.grid_cols(im, jm), kernels.BLOCK_COL,

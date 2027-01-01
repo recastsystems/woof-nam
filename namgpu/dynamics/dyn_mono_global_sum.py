@@ -10,7 +10,8 @@ Reads:   MONO_XSUMS [2*NTR] float64 in ctx.tables (written by dyn-mono-fix, the 
          init-grid-consts from module_CONTROL grid_consts, dare(j) = dxh(j)*dyh).
 Writes:  TRACERS_TEND [NTR,LM,JM,IM] (inout; the tracer tendency the Fortran MONO rescales as its tcs argument,
          and the one dyn-updates applies).
-         GSUMS [2*NTR] and SFAC [2*NTR] double scratch in ctx.tables (device).
+         GSUMS [2*NTR] and SFAC [2*NTR] double scratch in ctx.tables (device). With kernels.all32() (the default)
+         MONO_XSUMS and GSUMS are pairs of floats [2*NTR, 2] and SFAC is float32.
 Branch:  both branches are ported, chosen by cfg.raw["use_allreduce"] (the same flag dyn-mono-fix reads).
          Allreduce: gsums = MONO_XSUMS (identity on one card). Send/recv: gsums from the per-column sums of
          TRACERS_SQRT, which dyn-mono-fix wrote as dsp on that branch.
@@ -28,6 +29,7 @@ import contextlib
 import numpy as np
 
 from namgpu import kernels
+from namgpu.dynamics.dyn_mono_fix import is_sum_buffer, sum_buffer
 
 UNIT = "dyn_mono_global_sum"
 RED_KERNEL = "mono_global_sum_reduce"
@@ -77,27 +79,27 @@ def run(ctx, kss: int = 1, kse: int | None = None):
     s1 = st.add("TRACERS_SQRT", (ntr, lm, jm, im))
     tcs = st.add("TRACERS_TEND", (ntr, lm, jm, im))
     xsums = ctx.tables.get("MONO_XSUMS")
-    if xsums is None or xsums.shape != (2 * ntr,):
+    import cupy as cp
+    if not is_sum_buffer(cp, xsums, (2 * ntr,)):
         raise RuntimeError(
             "dyn-mono-global-sum: MONO_XSUMS missing or wrong shape; dyn-mono-fix must run first "
             f"(expected [2*NTR]={2 * ntr})")  # dyn-mono-fix allocates it on both branches
-    gsums = _double_scratch(ctx, "GSUMS", 2 * ntr)
-    sfac = _double_scratch(ctx, "SFAC", 2 * ntr)
+    gsums = ctx.tables.get("GSUMS")
+    if not is_sum_buffer(cp, gsums, (2 * ntr,)):
+        gsums = ctx.tables["GSUMS"] = sum_buffer(cp, (2 * ntr,), 0)
+    sfac = ctx.tables.get("SFAC")
+    dt = cp.float32 if kernels.all32() else cp.float64
+    if sfac is None or sfac.shape != (2 * ntr,) or sfac.dtype != dt:
+        sfac = ctx.tables["SFAC"] = cp.zeros((2 * ntr,), dtype=dt)
 
     red = kernels.get(UNIT, RED_KERNEL)
-    resc = kernels.get(UNIT, RESCALE_KERNEL)
+    fast = kernels.fast_kernels() and kernels.LAUNCH_HOOK is None      # one thread per cell and species, the same words
+    resc = kernels.get(UNIT, "mono_global_sum_rescale_fast" if fast else RESCALE_KERNEL)
     scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
     with scope:
         red((nspec, 1, 1), RED_BLOCK,
             (np.int32(kss), np.int32(kse), np.int32(im), np.int32(jm), np.int32(lm),
              np.int32(1 if allreduce else 0), xsums, s1, gsums, sfac))
-        resc(kernels.grid_2d(im, jm, lm), kernels.BLOCK_2D,
+        resc(kernels.grid_2d(im, jm, lm * nspec if fast else lm), kernels.BLOCK_2D,
              (np.int32(kss), np.int32(kse), np.int32(im), np.int32(jm), np.int32(lm),
               st["PD"], dsg2, pdsg1, dare, s1, sfac, tcs, np.int32(joff), np.int32(jmg)))
-
-
-def _double_scratch(ctx, key: str, n: int):
-    if key not in ctx.tables:
-        import cupy as cp
-        ctx.tables[key] = cp.zeros((n,), dtype=cp.float64)
-    return ctx.tables[key]

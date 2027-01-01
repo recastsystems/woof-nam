@@ -282,3 +282,104 @@ def test_the_follower_writer_starts_behind_the_gate_and_leaves_it_when_it_exits(
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", __file__]))
+
+
+def test_turns_only_where_the_card_is_short_of_room(tmp_path, monkeypatch):
+    """The 12 km domain and a 3 km nest of 500 x 500 on a 32 GB card, or any domain on the full path, run the follower's
+    two pieces side by side (in turns the nest's files fell behind); the 12 km domain with a larger radiation pool, and
+    the nest on a 16 GB card, take turns. The nest door's pool limit counts."""
+    from namgpu import cardgate, devmem
+    said = []
+    monkeypatch.setattr(devmem, "_GATE", [types.SimpleNamespace(turns=said.append)])
+    for k in ("NAMGPU_RRTM_POOL_GIB", "NAMGPU_FORECAST_POOL_LIMIT"):
+        monkeypatch.delenv(k, raising=False)
+    fit, full = {"path": "fit", "card_gib": 31.4}, {"path": "full", "card_gib": 95.0}
+    devmem.card_turns(fit, 954 * 835)
+    devmem.card_turns(fit, 500 * 500)
+    devmem.card_turns(full, 954 * 835)
+    assert said == [False, False, False], said
+    monkeypatch.setenv("NAMGPU_RRTM_POOL_GIB", "25")
+    devmem.card_turns(fit, 954 * 835)
+    monkeypatch.delenv("NAMGPU_RRTM_POOL_GIB")
+    small = {"path": "fit", "card_gib": 15.6}
+    monkeypatch.setenv("NAMGPU_FORECAST_POOL_LIMIT", str(11 * GIB))
+    devmem.card_turns(small, 500 * 500)
+    monkeypatch.setenv("NAMGPU_FORECAST_POOL_LIMIT", str(6 * GIB))
+    devmem.card_turns(small, 300 * 300)
+    assert said[3:] == [True, True, False], said
+    # as measured: the two pieces of the 12 km run are inside the figures the rule uses
+    assert (790 + 1666) / 1024 <= cardgate.PIECES_GIB + 954 * 835 * cardgate.PIECES_KB_PER_COLUMN / 2**20
+
+
+def test_the_follower_takes_turns_when_told(tmp_path):
+    """Hour a's writer and hour b's frame: side by side, or one after the other when the card is short of room
+    (both beside the 12 km forecast filled a 32 GB card), and a waiting piece keeps nothing from the forecast."""
+    from namgpu import cardgate
+    cardgate.create(tmp_path)
+    gate = cardgate.Forecast(tmp_path, wait_s=5, log=lambda m: None)
+    a = cardgate.hold(tmp_path)
+    b = cardgate.hold(tmp_path)              # no turns asked for
+    a.release(), b.release()
+    gate.turns(True)
+    order = []
+    a = cardgate.hold(tmp_path)
+
+    def later():
+        with cardgate.hold(tmp_path):
+            order.append("b on")
+            time.sleep(0.1)
+            order.append("b off")
+    tb = threading.Thread(target=later)
+    tb.start()
+    time.sleep(0.2)
+    assert order == [], order
+    tf = threading.Thread(target=lambda: (order.append("forecast" if gate.claim(1) else "refused"), gate.release()))
+    tf.start()                               # the forecast waits for a alone, not for b, which waits for a too
+    time.sleep(0.1)
+    a.release()
+    tf.join(5)
+    tb.join(5)
+    assert sorted(order) == ["b off", "b on", "forecast"], order
+    assert order.index("b off") == order.index("b on") + 1, order      # never both on the card
+    gate.turns(False)
+    a, b = cardgate.hold(tmp_path), cardgate.hold(tmp_path)
+    a.release(), b.release()
+    gate.turns(True)
+    cardgate.create(tmp_path)                # a new run in this folder starts without it until it knows its path
+    assert not (tmp_path / cardgate.DIR / cardgate.ONE).exists()
+
+
+def test_compact_follower_waits_for_card_handoff(tmp_path):
+    """The last step and the last history drain happen before the process gives up its CUDA context."""
+    from namgpu import cardgate
+    if cardgate.create(tmp_path) is None:
+        pytest.skip("no flock")
+    assert not cardgate.wait_for_forecast(tmp_path)
+    gate = cardgate.Forecast(tmp_path, defer=True, log=lambda _: None)
+    started = threading.Event()
+    result = []
+
+    def follow():
+        started.set()
+        result.append(cardgate.wait_for_forecast(tmp_path))
+
+    t = threading.Thread(target=follow)
+    try:
+        assert not os.get_inheritable(gate._defer.fileno())
+        gate.running()
+        gate.released()
+        gate.ended()
+        assert not gate.claim(1)
+        t.start()
+        assert started.wait(2)
+        t.join(0.1)
+        assert t.is_alive() and not result
+    finally:
+        gate._defer.close()  # as on exec of the wait-only tail
+        if gate._state_fd is not None:
+            os.close(gate._state_fd)
+    t.join(2)
+    assert result == [True]
+    assert cardgate.wait_for_forecast(tmp_path)  # replay still uses one writer
+    cardgate.create(tmp_path)
+    assert not cardgate.wait_for_forecast(tmp_path)

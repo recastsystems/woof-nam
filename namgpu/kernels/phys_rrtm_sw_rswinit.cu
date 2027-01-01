@@ -335,8 +335,17 @@ extern "C" __global__ void rswinit_tables(
     // do i = 1, NTBMX-1 (:1387-1391): tfn, tau and exp in double, stored float32
     if (t >= 1 && t <= RSW_NTBMX - 1) {
         const int i = t;
+#ifdef NAMGPU_ALL32
+        // tau = bpade i / (NTBMX - i) as a float and its remainder; exp(-tau) = exp(-hi) (1 - lo)
+        const float a = (float)i, b = (float)(RSW_NTBMX - i);
+        const float q = a / b, qlo = fmaf(-q, b, a) / b;
+        const float bp = (float)RSW_BPADE, bplo = (float)(RSW_BPADE - (double)bp);
+        const float hi = bp * q, lo = fmaf(bp, q, -hi) + (bp * qlo + bplo * q);
+        exp_tbl[i] = fmaf(-lo, expf(-hi), expf(-hi));
+#else  // NAMGPU_ALL32
         const double tfn = (double)i / (double)(RSW_NTBMX - i);
         const double tau = RSW_BPADE * tfn;
         exp_tbl[i] = (float)exp(-tau);
+#endif  // NAMGPU_ALL32
     }
 }

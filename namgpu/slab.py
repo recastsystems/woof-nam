@@ -158,6 +158,7 @@ def local_grid(g, s):
     if s is None or s.nranks <= 1:
         return g
     import dataclasses
+    import numpy as np
     rows = slice(s.jms - 1, s.jme)
     kw = {"jm": s.jm}
     for name in ("tlm_h", "tph_h", "glat_h", "glon_h", "glat_v", "glon_v", "dxh", "dxv"):
@@ -166,6 +167,7 @@ def local_grid(g, s):
             raise ValueError(f"slab.local_grid: grid.{name} has {a.shape[0]} rows, expected JMG={s.jmg}")
         kw[name] = a[rows].copy()
     out = dataclasses.replace(g, **kw)
+    out.dxh_domain = np.asarray(g.dxh)      # every row's spacing (phys-column-suite takes one for the whole domain)
     out.joff = s.joff        # global row of local row 0 (0-based), for j -> rotated-latitude arithmetic
     out.jmg = s.jmg
     return out

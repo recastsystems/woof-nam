@@ -59,9 +59,11 @@ def kernel_dir() -> Path:
 
 @lru_cache(maxsize=1)
 def installed_signatures() -> dict[str, list[str]]:
+    from namgpu.kernels import default_text  # noqa: PLC0415
     sigs: dict[str, list[str]] = {}
-    for cu in sorted(kernel_dir().glob("*.cu")):
-        for k, params in parse(cu.read_text()).items():
+    texts = [cu.read_text() for cu in sorted(kernel_dir().glob("*.cu"))]
+    for text in [default_text(t) for t in texts] + texts:       # a recorded step runs the text with the defines off
+        for k, params in parse(text).items():
             sigs.setdefault(k, params)
     return sigs
 

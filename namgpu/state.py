@@ -147,7 +147,7 @@ HISTORY_SCRATCH = frozenset({
     "P850Z", "P700Z", "QP_KS850", "QP_KS700", "QP_KS500", "QP_DUMMY1", "QP_DUMMY2",
     "P500U", "P500V", "P700WIND", "P700RV", "P700U", "P700V", "P850WIND", "P850RV", "P850U", "P850V", "M10WIND", "M10RV",
     # the one shared 3-D history stream buffer
-    "H_STREAM",
+    "H_STREAM", "H_TKE_PBL", "H_SPD10MAX", "H_UE10MAX", "H_VE10MAX", "H_SNOWH", "H_CANWAT", "H_LANDMASK",
 })
 # Init-only memory that the forecast held to the end (2026-11-04). Each name is
 # written and read only inside the init chain: the GFS start's vertical-interpolation scratch
@@ -264,6 +264,10 @@ def resolve_memory_path(want: str, card: float) -> dict:
     return {"path": path, "how": how, "card_gib": round(card, 1), "reason": reason}
 
 
+def compact_on() -> bool:
+    return _os.environ.get("NAMGPU_COMPACT") == "1"
+
+
 def fit_on() -> bool:
     return memory_path()["path"] == "fit"
 
@@ -281,7 +285,7 @@ class State:
     ``self.scalars`` / ``self.cols`` (small, uploaded once).  Access fields as attributes
     (``st.T``, ``st.PINT``) or ``st[name]``."""
 
-    def __init__(self, grid, xp=None, ntracers: int | None = None, names=None):
+    def __init__(self, grid, xp=None, ntracers: int | None = None, names=None, *, forecast=None):
         if xp is None:
             import cupy as xp  # noqa: N813
         if getattr(xp, "__name__", "") == "cupy":
@@ -295,16 +299,76 @@ class State:
         self.fields: dict[str, object] = {}
         self.scalars: dict[str, float] = {}
         self._poison_k = 0
+        compact = forecast is not None and names is None and compact_on()
+        fer = compact and forecast.microphysics == "fer_hires"
+        aliases = {"QC", "QR", "QS", "QG"} if fer else set()
+        unused = {"NR", "RE_CLOUD", "RE_ICE", "RE_SNOW"} if fer else set()
+        if compact and not fer and forecast.raw.get("physics_suite"):
+            from .physics import suites
+            plan = {unit[0] for unit in suites.row(forecast.raw["physics_suite"]).get("plan", ())}
+            if "phys-column-suite" in plan and plan <= {"drv-bucket-reset", "drv-halo-exch", "phys-column-suite"}:
+                # This plan holds its rates and effective radii in the column
+                # driver. The water and number fields are transported slots.
+                unused.update(("DFI_TTEN", "XLEN_MIX", "TCUCN", "TRAIN",
+                               "RLWTT", "RSWTT", "RE_CLOUD", "RE_ICE", "RE_SNOW"))
+                from .steps.drv_tracer_index import host_index
+                slots = host_index(forecast.microphysics, forecast.raw.get("num_tracers_chem", 0))
+                aliases.update(k for k in ("QC", "QR", "QS", "QG", "QI", "NI", "NR")
+                               if slots.get("INDX_" + k, 0) > 0)
+        self._late = {}
+        # The cold feed carries no radar heating. Ice number and ozone are
+        # inputs to radiation, which reads only the current band of rows.
+        self._host_fields = {"O3", "NI", "DFI_TTEN"} if fer else set()
+        # These are first used at physics initialization or in the time loop.
+        # Let the GFS decode and global terrain borrow this space.
+        later = {"TCU", "TCV", "TCT", "PSGDT", "TCUCN", "W_TOT", "Told", "Tadj", "CLDFRA",
+                 "DFI_TTEN", "TRAIN", "XLEN_MIX", "EXCH_H", "RLWTT", "RSWTT", "MPRATES",
+                 "NI", "NR", "RE_CLOUD", "RE_ICE", "RE_SNOW"}
         for s in self.specs.values():
             if names is not None and s.name not in names:
                 continue
             shp = shape_of(s, grid.im, grid.jm, grid.lm, ntracers)
+            if compact:
+                if s.name == "MPRATES":
+                    if not fer:
+                        continue
+                    shp = (1, *shp[1:])  # FER D_SS
+                if fer and s.name == "TRACERS_PREV" and not forecast.raw.get("spec_adv"):
+                    shp = (3, *shp[1:])  # only history slots written by a cold non-species start
+                if s.name in aliases or s.name in unused:
+                    continue
+                if s.name in later:
+                    self._late[s.name] = (shp, s.dtype)
+                    continue
+                if not fer and s.name == "TRACERS_PREV":
+                    # Read and updated just once per transport call, two species at a time.
+                    self._host_fields.add(s.name)
+                if s.name in self._host_fields and getattr(xp, "__name__", "") == "cupy":
+                    from . import mapped
+                    self.fields[s.name] = mapped.zeros(shp, s.dtype)
+                    continue
             if s.rank >= 2:
                 self.fields[s.name] = xp.zeros(shp, dtype=s.dtype)
             elif s.rank == 1:
                 self.fields[s.name] = xp.zeros(shp, dtype=s.dtype)
             else:
                 self.scalars[s.name] = 0
+
+        if aliases:
+            from .steps.drv_tracer_index import host_index
+            tab = host_index(forecast.microphysics, forecast.raw.get("num_tracers_chem", 0))
+            for field in aliases:
+                self.fields[field] = self.fields["TRACERS"][tab["INDX_" + field] - 1]
+
+    def allocate_deferred(self):
+        for name, (shape, dtype) in self._late.items():
+            if name not in self.fields:
+                if name in self._host_fields and getattr(self.xp, "__name__", "") == "cupy":
+                    from . import mapped
+                    self.fields[name] = mapped.zeros(shape, dtype)
+                else:
+                    self.fields[name] = self.xp.zeros(shape, dtype=dtype)
+        self._late.clear()
 
     def __getattr__(self, name):
         f = self.__dict__.get("fields", {})
@@ -369,8 +433,13 @@ class State:
         return n
 
     def nbytes(self) -> int:
-        # aliases (one array under two names) count once
-        return int(sum(a.nbytes for a in {id(a): a for a in self.fields.values()}.values()))
+        # Count the underlying array once, including any views of its tracer slots.
+        owners = {}
+        for a in self.fields.values():
+            while isinstance(getattr(a, "base", None), self.xp.ndarray):
+                a = a.base
+            owners[id(a)] = a
+        return int(sum(a.nbytes for a in owners.values()))
 
     def randomize(self, seed: int = 0):
         """Full-size random but physically shaped state for the unit 'runs without NaN' check:

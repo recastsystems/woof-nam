@@ -89,9 +89,16 @@ def _species(ctx):
 
 def _buf(prev: dict, key: str, shape, cp):
     """Allocate once; reuse when the shape is unchanged (Fortran allocates only if not associated)."""
+    from namgpu.state import compact_on
     a = prev.get(key)
     if a is None or tuple(a.shape) != tuple(shape):
-        a = cp.zeros(shape, dtype=cp.float32)
+        if key in ("sum2d", "sum3d") and compact_on():
+            # The same zero, accumulate and scale kernels run on the mapped
+            # sums. Keep them in place across radiation and both filter legs.
+            from namgpu import mapped
+            a = mapped.empty(shape)
+        else:
+            a = cp.zeros(shape, dtype=cp.float32)
     return a
 
 

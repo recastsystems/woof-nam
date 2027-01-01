@@ -12,6 +12,8 @@ Writes:  TRACERS_TEND [NTR, LM, JM, IM] (tcs): interior points get tcs = s1p - s
          (the Fortran's first assignment). Boundary rows are left unchanged.
          Allreduce branch: MONO_XSUMS [2*NTR] float64 in ctx.tables and returned: entry 2*(k-1) is the sum of
          the positive limited changes dsp for tracer slot k, entry 2*(k-1)+1 the sum of the non-positive ones.
+         With kernels.all32() (the default) the buffer is float32 [2*NTR, 2]: each sum is a pair of floats
+         (kernels/float2_sum.cuh), and so are the partials below.
          These are the local sums the dyn-mono-global-sum unit reduces (device reduction in place of
          MPI_Allreduce). The buffer is allocated once and zeroed on the device each call.
          Send/recv branch: TRACERS_SQRT is overwritten with dsp on the interior (Fortran send/recv branch, 4997-5072); the column
@@ -43,6 +45,18 @@ def _device_vector(ctx, key: str, host):
         import cupy as cp
         ctx.tables[key] = cp.asarray(np.ascontiguousarray(host, dtype=np.float32))
     return ctx.tables[key]
+
+
+def sum_buffer(cp, shape: tuple, fill=None):
+    """A buffer of sums: float64, or pairs of float32 (one more axis of 2) with kernels.all32(). The same bytes."""
+    make = cp.empty if fill is None else cp.zeros
+    return make(shape + (2,), dtype=cp.float32) if kernels.all32() else make(shape, dtype=cp.float64)
+
+
+def is_sum_buffer(cp, a, shape: tuple) -> bool:
+    """a is what sum_buffer(shape) makes now (the switch can change inside a process: namgpu.ad records)."""
+    want = (shape + (2,), cp.float32) if kernels.all32() else (shape, cp.float64)
+    return a is not None and (a.shape, a.dtype) == want
 
 
 def run(ctx, kss: int, kse: int, idtadt: int, use_allreduce: bool | None = None):
@@ -79,8 +93,8 @@ def run(ctx, kss: int, kse: int, idtadt: int, use_allreduce: bool | None = None)
     from namgpu import slab as slabmod
 
     xsums = ctx.tables.get("MONO_XSUMS")
-    if xsums is None or xsums.shape != (2 * ntr,):
-        xsums = cp.zeros((2 * ntr,), dtype=cp.float64)
+    if not is_sum_buffer(cp, xsums, (2 * ntr,)):
+        xsums = sum_buffer(cp, (2 * ntr,), 0)
         ctx.tables["MONO_XSUMS"] = xsums
     joff, jmg = slabmod.rows(ctx)
     comm = par.get(ctx)
@@ -88,15 +102,16 @@ def run(ctx, kss: int, kse: int, idtadt: int, use_allreduce: bool | None = None)
         raise RuntimeError("dyn-mono-fix: use_allreduce=false on several cards is refused: its per-column sums "
                            "(dyn-mono-global-sum send/recv branch) are not decomposition-invariant yet; the NAM "
                            "configfile sets use_allreduce true")
-    kern = kernels.get(UNIT, KERNEL)
-    grid = kernels.grid_2d(im, jm, lm)
+    fast = kernels.fast_kernels() and kernels.LAUNCH_HOOK is None      # one thread per cell and species, the same words
+    kern = kernels.get(UNIT, "dyn_mono_fix_fast" if fast else KERNEL)
+    grid = kernels.grid_2d(im, jm, lm * (kse - kss + 1) if fast else lm)
     block = kernels.BLOCK_2D
     nwx = int(grid[0])
     nks = kse - kss + 1
     wkey = f"MONO_WPART_{nks}"
     wpart = ctx.tables.get(wkey)
-    if wpart is None or wpart.size != nks * 2 * lm * jm * nwx:
-        wpart = cp.empty((nks * 2 * lm * jm * nwx,), dtype=cp.float64)
+    if not is_sum_buffer(cp, wpart, (nks * 2 * lm * jm * nwx,)):
+        wpart = sum_buffer(cp, (nks * 2 * lm * jm * nwx,))
         ctx.tables[wkey] = wpart
     args = (
         np.int32(im), np.int32(jm), np.int32(lm), np.int32(idtadt),
@@ -115,8 +130,8 @@ def _deterministic_sums(ctx, cp, comm, jm, lm, nwx, kss, kse, ntr, wpart, xsums)
     """Per-row partials (one block per row, fixed tree), owned rows allgathered over the cards, then a fixed-order
     sum over the global rows. The same code on one card (no gather), so one card and N cards give the same bits."""
     rowp = ctx.tables.get("MONO_ROWP")
-    if rowp is None or rowp.shape != (jm, 2 * ntr):
-        rowp = ctx.tables["MONO_ROWP"] = cp.empty((jm, 2 * ntr), dtype=cp.float64)
+    if not is_sum_buffer(cp, rowp, (jm, 2 * ntr)):
+        rowp = ctx.tables["MONO_ROWP"] = sum_buffer(cp, (jm, 2 * ntr))
     kernels.get(UNIT, "mono_row_partials")((jm, 1, 1), (256, 1, 1),
                                             (np.int32(jm), np.int32(lm), np.int32(nwx), np.int32(kss),
                                              np.int32(kse), np.int32(ntr), wpart, rowp))
@@ -133,10 +148,10 @@ def _deterministic_sums(ctx, cp, comm, jm, lm, nwx, kss, kse, ntr, wpart, xsums)
         nranks = s.nranks
         nmax = max(b - a + 1 for a, b in parts)
         g = ctx.tables.get("MONO_GATHER")
-        if g is None:
+        if g is None or not is_sum_buffer(cp, g["send"], (nmax, 2 * ntr)):
             g = ctx.tables["MONO_GATHER"] = {
-                "send": cp.zeros((nmax, 2 * ntr), dtype=cp.float64),
-                "recv": cp.empty((nranks, nmax, 2 * ntr), dtype=cp.float64),
+                "send": sum_buffer(cp, (nmax, 2 * ntr), 0),
+                "recv": sum_buffer(cp, (nranks, nmax, 2 * ntr)),
                 "nown": cp.asarray(np.array([b - a + 1 for a, b in parts], dtype=np.int32)),
             }
         g["send"][:s.nown] = rowp[s.own0:s.own0 + s.nown]

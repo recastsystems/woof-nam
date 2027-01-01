@@ -36,7 +36,12 @@ RELEASED_031 = {
     "dyn_adv1_horiz_uv.cu": "0618c49fb26c92330bd773bef44349b9f24f2b27b95764bef5f74724959911a3",
     "dyn_adv1_vert_t.cu": "c5be410873f6473e216b18f22a7129675720d13e61a3cff88c13711bcd79ea26",
     "dyn_adv1_vert_uv.cu": "225acef726048a5f2c109621386bc4c707d943ea42c23c74806c0ce623205b1b",
+    "dyn_adv2_horiz.cu": "e8144cb99423a939b527854106ccb67a3c468b4470d59a69bfc6cd46a7056124",
+    "dyn_adv2_q2_mid.cu": "65daec657e8bed4744e6d1ac52ca082d1a5f6091fc8fd2861bdeaf1ab4f52fbf",
     "dyn_adv2_vert.cu": "f6669f9a8e10416c995a0f97b4933c205931b1af9f314424d7f00d60e9189980",
+    "dyn_mono_fix.cu": "219f6d61872edd79933e3a0343382b4d0c543e32cbc2e1114b7d28a66f9dfbe7",
+    "dyn_mono_global_sum.cu": "a50a0f25d239d282d1847fd23b1e9d31df9459237e8b62a56b73bb781c1a7912",
+    "dyn_updates.cu": "53616a9dab9ba5ab8759906ed8949ddd3baafe7cf19ea9a17492036a05c68bbe",
     "dyn_hdiff_apply.cu": "d0128f5555aa696727a29b7c12bdb0ce6ebd5b319cc7495543f169da3fdcfa34",
     "dyn_pgforce_geopot.cu": "efcc0887c3072e9ac09c305668b455672852c2f44df69129cc2dcc9a7fe54936",
     "dyn_pgforce_uvupdate.cu": "09356cc98df41b337d3bab6a2c1b96f3d7f37366520f5ae7aeaedc01d6dd27e7",
@@ -63,8 +68,9 @@ RELEASED_031 = {
     "rrtm_sw_transpose.cu": "0f6b5169292f2c5ddb89dd645946fe895943b54516e91744bca3ceddba572262",
 }
 
-#: files new in 0.3.2 that only a fast switch compiles (each names its switch in its first lines or its loader)
-FAST_ONLY = ("phys_fer_fer_hires_fast.cu", "phys_myj_myjpbl_fm.cu", "phys_bmj_bmjdrv_fm.cu", "phys_bmj_column_fm.cuh")
+#: files that only a fast switch compiles (each names its switch in its first lines or its loader)
+FAST_ONLY = ("phys_fer_fer_hires_fast.cu", "phys_myj_myjpbl_fm.cu", "phys_bmj_bmjdrv_fm.cu", "phys_bmj_column_fm.cuh",
+             "suite_column_bridge.cu")
 
 
 @pytest.mark.parametrize("name", sorted(RELEASED_031))

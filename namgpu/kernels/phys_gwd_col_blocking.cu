@@ -49,6 +49,9 @@
 
 #pragma once
 #include "nmmb_common.cuh"
+#ifdef NAMGPU_ALL32
+#include "trig32.cuh"      // sinf, cosf, tanf without the library's 64-bit branch for huge arguments
+#endif  // NAMGPU_ALL32
 
 // Fortran module_GWD.F90 PARAMETER block (kind_phys, double), lines 487-520.
 #define GWD_PI          3.1415926535897931f

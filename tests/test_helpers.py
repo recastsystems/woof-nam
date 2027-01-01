@@ -12,7 +12,8 @@ from namgpu import exporter, helpers
 
 def test_pins_cover_the_three_helpers():
     p = helpers.pins()
-    assert p["release"] == exporter.ASSET_RELEASE and p["repo"] == exporter.REPO
+    # the release that carries them: the writer's or an earlier one
+    assert re.fullmatch(r"v\d+\.\d+\.\d+", p["release"]) and p["repo"] == exporter.REPO
     assert set(p["helpers"]) == {"rw_asos", "rw_stage4", "rw_hex_ugwp_oro"}
     for name, rows in p["helpers"].items():
         row = rows["linux-x86_64"]

@@ -166,3 +166,25 @@ def test_a_site_title_says_minutes_off_the_hour():
     start = datetime(2026, 11, 12, 18)
     assert maps.lead_words(start, datetime(2026, 11, 12, 21)) == "+3 h"           # whole hours: as before
     assert maps.lead_words(start, datetime(2026, 11, 12, 19, 35)) == "+1h35m"
+
+
+def test_compact_writer_is_synchronous_and_counts_time(sixteen, monkeypatch, tmp_path):
+    from namgpu import state
+    from namgpu.io import history
+    from namgpu.steps import drv_timing_receipt as timing
+    monkeypatch.setattr(state, "compact_on", lambda: True)
+    monkeypatch.setattr(timing, "stamp", lambda *args: None)
+    monkeypatch.setattr(io_history, "stage_history", lambda *args: pytest.fail("staged a whole frame"))
+    clock = [0.0]
+    monkeypatch.setattr(io_history, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    def write(path, ctx, fields, start, zlib):
+        assert fields is ctx.history_fields and zlib
+        clock[0] += 5
+        return path
+
+    monkeypatch.setattr(history, "write_compact", write)
+    ctx = SimpleNamespace(history_fields={}, start_time=datetime(2026, 11, 12, 18), out_dir=tmp_path,
+                          ntimestep=0, cfg=SimpleNamespace(dt=25))
+    assert io_history.run(ctx) == tmp_path / "wrfout_d01_2026-11-12_18:00:00"
+    assert io_history.waits() == {"writers": 0, "files": 1, "wait_s": 5.0, "over_1s": 1, "max_s": 5.0}

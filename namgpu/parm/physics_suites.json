@@ -15,6 +15,15 @@
         "spec_adv": true,
         "gwdflg": true
       },
+      "start_water": true,
+      "ruc_soil": true,
+      "gpuwm_fast": true,
+      "arwen_plus": [
+        "ARWEN_PLUS_TEMPO",
+        "ARWEN_PLUS_MYNN",
+        "ARWEN_PLUS_RADIATION",
+        "ARWEN_PLUS_LAND"
+      ],
       "arwen_selection": {
         "mp_physics": 900,
         "bl_pbl_physics": 5,
@@ -76,10 +85,117 @@
         "GSL drag statistics (large and small scale) come from init_ugwp_oro on this grid (rw_hex_ugwp_oro), as RRFS reads ugwp_oro_data"
       ],
       "pool": {
-        "fixed_gib": 1.35,
-        "per_column_kb": 41.0,
-        "per_tile_column_kb": 70.0
+        "fixed_gib": 1.0,
+        "per_column_kb": 51.0,
+        "per_tile_column_kb": 70.0,
+        "batch_columns": 35000,
+        "past_batch_kb": 70.0,
+        "work_least_gib": 0.125,
+        "work_column_kb": 45.0,
+        "work_most_gib": 1.0
       }
+    },
+    "hrrr_next": {
+      "label": "HRRR-Next (experimental, off by default): TEMPO with wet hail, MYNN-EDMF v6.1.1 with the winter boundary layer, MYNN surface layer v6.1.0, RUC (9 levels) with land flux, RRTMG with radiation shading by anvils and terrain, GSL orographic drag, no deep convection",
+      "nmmb": {
+        "microphysics": "tempo",
+        "convection": "none",
+        "spec_adv": true,
+        "gwdflg": true
+      },
+      "arwen_selection": {
+        "mp_physics": 900,
+        "tempo_ml_for_bl_nc": true,
+        "wet_hail": true,
+        "bl_pbl_physics": 5,
+        "bl_mynn_version": "mynn_v611",
+        "bl_mynn_mixaerosols": 1,
+        "bl_mynn_mixlength": 1,
+        "winter_pbl": true,
+        "sf_sfclay_physics": 5,
+        "mynn_sfclay_variant": "mynnsfc_v610",
+        "sf_mynn_sfcflux_land": 1,
+        "sf_mynn_sfcflux_water": 0,
+        "sf_surface_physics": 3,
+        "num_soil_layers": 9,
+        "ruc_version": "ruc_8c9f1a8",
+        "land_flux": true,
+        "ra_lw_physics": 4,
+        "ra_sw_physics": 4,
+        "ra_rrtmg_variant": "rrtmg_legacy",
+        "gwd_opt": 3,
+        "cu_physics": 0,
+        "icloud_bl": 1,
+        "wet_hail_refl_blend": 1.0,
+        "rad_shade": true,
+        "rad_shade_mode": "hybrid",
+        "rad_shade_anvil_hops": 1,
+        "rad_shade_terrain": true
+      },
+      "landuse_dataset": "MODIFIED_IGBP_MODIS_NOAH",
+      "extra_tracers": [
+        "nc",
+        "ng",
+        "volg",
+        "nwfa",
+        "nifa"
+      ],
+      "plan": [
+        [
+          "drv-bucket-reset",
+          "every",
+          {
+            "blocks": "nclod"
+          }
+        ],
+        [
+          "drv-bucket-reset",
+          "every",
+          {
+            "blocks": "post_rdtemp"
+          }
+        ],
+        [
+          "phys-column-suite",
+          "nphs"
+        ],
+        [
+          "drv-halo-exch",
+          "nphs",
+          {
+            "x": "X16"
+          }
+        ],
+        [
+          "drv-halo-exch",
+          "every",
+          {
+            "x": "X21"
+          }
+        ]
+      ],
+      "declared": [
+        "MYNN qke is held per column by the scheme and not advected (RRFS advects it)",
+        "the TDFI digital filter runs adiabatic for this suite (the column physics state is not rewound by the filter)",
+        "GSL drag statistics (large and small scale) come from init_ugwp_oro on this grid (rw_hex_ugwp_oro), as RRFS reads ugwp_oro_data"
+      ],
+      "pool": {
+        "fixed_gib": 0.36,
+        "per_column_kb": 41.0,
+        "per_tile_column_kb": 147.0,
+        "batch_columns": 11000,
+        "past_batch_kb": 14.0,
+        "work_least_gib": 0.125,
+        "work_column_kb": 45.0,
+        "work_most_gib": 1.0
+      },
+      "start_water": true,
+      "ruc_soil": true,
+      "gpuwm_fast": true,
+      "arwen_plus": [
+        "ARWEN_PLUS_TEMPO",
+        "ARWEN_PLUS_RADIATION"
+      ]
     },
     "rapv5": {
       "label": "RAP v5 suite on the NMMB dycore (NOAA 13 km): Thompson aerosol-aware (mp28), Grell-Freitas scale-aware deep convection (MYNN-EDMF mass flux carries shallow, ishallow 0 as WRF requires), MYNN-EDMF PBL, MYNN surface layer, RUC LSM (9 levels), RRTMG with MYNN cloud fraction, GSL orographic drag; ArWen GPU schemes through the NMMB column adapter. GF is paired with mp28 because gpuwm refuses GF with TEMPO (no verified cumulus phase-output contract for mp_physics 900)",
@@ -90,6 +206,14 @@
         "spec_adv": true,
         "gwdflg": true
       },
+      "start_water": true,
+      "ruc_soil": true,
+      "gpuwm_fast": true,
+      "arwen_plus": [
+        "ARWEN_PLUS_MYNN",
+        "ARWEN_PLUS_RADIATION",
+        "ARWEN_PLUS_LAND"
+      ],
       "arwen_selection": {
         "mp_physics": 28,
         "bl_pbl_physics": 5,
@@ -155,7 +279,9 @@
       "pool": {
         "fixed_gib": 1.0,
         "per_column_kb": 51.0,
-        "per_tile_column_kb": 135.0
+        "per_tile_column_kb": 135.0,
+        "batch_columns": 35000,
+        "past_batch_kb": 135.0
       }
     },
     "woof-nam-next-12km": {

@@ -151,6 +151,8 @@ def run(ctx):
     if n_urban is not None:
         print(f"{UNIT}: {source} soil moisture on {n_urban} urban land points mapped onto the NAM urban range "
               f"{URBAN_SMCWLT}-{URBAN_SMCMAX} (relative wetness of the soil class kept)", flush=True)
+    from namgpu.init import ruc_water
+    ruc_water.keep(ctx, raw)
     k = kernels.get(KFILE, KERNEL)
     scope = ctx.stream if ctx.stream is not None else contextlib.nullcontext()
     grid, block = kernels.grid_cols(im, jm), (BLOCK,)
@@ -173,6 +175,7 @@ def run(ctx):
         if ov and "SH2O" in ov:
             land = (f["SM"] < 0.5)[None]
             f["SH2O"][...] = cp.where(land, cp.minimum(cp.maximum(ov["SH2O"], 0.0), f["SMC"]), f["SH2O"])
+        ruc_water.show(ctx, cp)
     return st
 
 

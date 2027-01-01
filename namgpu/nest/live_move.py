@@ -762,6 +762,14 @@ class Tracker:
 
 # ---------------------------------------------------------------------------------------------- the mover
 
+def frames_once(monitors, frames) -> None:
+    """The frames that follow a new move are the new monitor's alone.
+    THE BREAKAGE THIS PREVENTS: after two moves 15 minutes apart both monitors wrote the frame 30 minutes after the first
+    move, at the same time into the same file, and the run stopped with FileNotFoundError on its .part file."""
+    for m in monitors:
+        m.frames -= set(frames)
+
+
 class LiveMover:
     """Owns one moving nest (a coupled.Domain whose plan entry has "move"). check() at a parent step boundary."""
 
@@ -945,6 +953,7 @@ class LiveMover:
                   if not (new.outputs.due(f) if new.outputs is not None else f % sph == 0)]
         for m_ in self.monitors:                  # a monitor ends at the next move (its PD before is another window's)
             m_.n1 = min(m_.n1, n_ + 1)
+        frames_once(self.monitors, frames)
         mon = mv.Monitor(new, n_ + 1, int(round(60 * per_min)), mk, f"after move {self.gen}", frames=frames)
         self.monitors.append(mon)
         new.own_frames = self.own_frame_within

@@ -476,6 +476,11 @@ def main(argv=None) -> int:
         os.environ[suites.ENV] = a.physics_suite          # config.load, the forecast and its children read it
         suites.selected()                                 # an unknown name stops here, before the fetch
         hexdep.require(a.physics_suite, prog="woof-nam nest")
+    from namgpu import config as _config
+    why = _config.suite_parts_refusal(_config.load(), a.cards)
+    if why:
+        print(f"woof-nam nest: refused: {why}", file=sys.stderr)
+        return 2
     following = bool(a.follow or a.storm or a.storm_id or a.follow_config)
     if getattr(a, "member", None):
         os.environ["NAMGPU_SOURCE_MEMBER"] = str(a.member)
